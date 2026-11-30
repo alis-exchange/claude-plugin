@@ -1,7 +1,7 @@
 {
   "name": "alis",
   "version": "1.0.0",
-  "description": "AlisX in Claude: the AlisX connector for the platform's work, and the dbd skill with the scripts for what has to happen on the machine.",
+  "description": "AlisX in Claude: the AlisX connector for the platform's work, and two skills (dbd, artifacts) with the scripts for what has to happen on the machine.",
   "author": {
     "name": "AlisX"
   },

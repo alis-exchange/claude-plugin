@@ -15,7 +15,7 @@ They are in `scripts/`, beside this file. Run one as `python3 <this skill's fold
 | --- | --- |
 | `git.py clone <build environment>.<product>` | Clones the product's code and its build environment's definitions |
 | `git.py pull [--rebase]`, `git.py push` | Pulls or pushes the branch checked out in the repo it is run in; `--rebase` puts this checkout's commits on top of the remote's, and undoes a rebase that stops |
-| `install_packages.py <package id> [--version <version>]` | Takes a defined version's packages into the service's code; `--auth-only` only signs in to the package registries |
+| `install_packages.py <package id>` | Takes the service's defined packages into its code, at the newest version unless `--version` names one, and says which version the code moved from and to. `--after <operation>` first waits for a define that is still running; `--auth-only` only signs in to the package registries |
 | `fetch_envs.py <build environment>.<product> <environment>` | Writes an environment's variables to `.alis/.env` in the product's clone |
 | `run.py <package id> <environment> [-- <command>]` | Runs the service here against an environment: its variables, its key and the package registries, then `go run .`, `npm start` or the command given |
 | `create_block.py`, `merge_block.py` | Code blocks: see `references/blocks.md` |
@@ -41,13 +41,13 @@ Each step says who does it.
 1. **Script.** `git.py clone <build environment>.<product>` once. Later, `git.py pull <build environment>.<product>` before starting.
 2. **You.** Edit the protos. Check them before pushing with the connector: `read`, thing `services/<package id>`, part `definition check`, with `options.files` holding every `.proto` file of the service's folder, each as `{"name": "<file>.proto", "content": "<its text>"}`.
 3. **Script.** Commit, then `git.py push` in the definitions repo.
-4. **Connector.** `define` the service, then `wait` on the operation it names. The answer gives the new version.
-5. **Script.** `install_packages.py <package id> --version <that version>`.
+4. **Connector.** `define` the service. Its answer names an operation.
+5. **Script.** `install_packages.py <package id> --after <that operation>`. It waits for the define's packages in the languages the code is written in, then takes the new version into the code: do not `wait` on the define with the connector first.
 6. **You.** Write the code, build it and test it. Build and test with the product's package registries and an environment's variables through `run.py <package id> <environment> -- go build ./...` (or `go test ./...`); it runs in the folder that holds the code (`backend/` where the service keeps it there). Without `--` it runs the service.
 7. **Script.** Commit, then `git.py push` in the product's repo.
-8. **Connector.** `build` the service, `wait`, then `deploy` it. A production environment only on the person's own word.
+8. **Connector.** `build` the service with the deployment environments to ship to in `options.environments`: it builds and then deploys there as one operation, so there is one thing to `wait` on. `wait` answers within a minute with how it stands; call it again until it is done. A production environment only on the person's own word. `deploy` is for a version that is already built.
 
-A change that touches no proto starts at step 6. Define, build and deploy read what was pushed, never what is only on this machine: an unpushed commit does not exist for them.
+A change that touches no proto starts at step 6. To take a newer definition that is already defined into the code, run `install_packages.py <package id>` alone: it finds the newest version itself, so there is nothing to look up first. Define, build and deploy read what was pushed, never what is only on this machine: an unpushed commit does not exist for them.
 
 ## When a script says the machine is not connected
 

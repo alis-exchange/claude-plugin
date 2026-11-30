@@ -20,10 +20,12 @@ If your Claude account already has the AlisX connector (added in Claude's settin
 | Part | Where | What it is for |
 | --- | --- | --- |
 | The AlisX connector | `.mcp.json` | The platform's work: skills, Alis Ideate, artifacts, and Define, Build, Deploy. It is the server `alis.os.mcp.v2` at `https://mcp-v2.alisx.com` |
-| The `dbd` skill | `skills/dbd/` | The machine's work, and the order in which machine steps and connector calls alternate |
+| The `dbd` skill | `skills/dbd/` | The machine's work on a service's code, and the order in which machine steps and connector calls alternate |
 | Seven scripts | `skills/dbd/scripts/` | What has to happen where the code is |
+| The `artifacts` skill | `skills/artifacts/` | Sharing a page or a file as a link: which way a page reaches the connector, and what the check before sending looks for |
+| One script | `skills/artifacts/scripts/` | `artifact.py`: checks a page as the artifacts sandbox will serve it, and sends a file or a folder from disk |
 
-There is one skill on purpose. The connector describes itself (its instructions, its tools, its `describe` tool), and how to do a piece of work lives in the skill registry, which the connector searches. The plugin's skill holds only what neither can know: the machine's half.
+The skills are few on purpose. The connector describes itself (its instructions, its tools, its `describe` tool), and how to do a piece of work lives in the skill registry, which the connector searches. The plugin's skills hold only what neither can know: the machine's half.
 
 There are no hooks yet. Everything here works where no hook runs.
 
@@ -35,13 +37,15 @@ Python 3 and git, standard library only: nothing to install.
 | --- | --- |
 | `connect.py` | Trades the connector's one-time code for a sign-in kept on the machine |
 | `git.py` | `clone`, `pull` (`--rebase` too) and `push` a product's repos, signed in for that one command |
-| `install_packages.py` | Signs the machine in to a product's package registries and runs the install commands AlisX generates (`--auth-only`: the sign-in alone) |
+| `install_packages.py` | Signs the machine in to a product's package registries and runs the install commands AlisX generates (`--after <operation>`: waits for a define first; `--auth-only`: the sign-in alone) |
 | `fetch_envs.py` | Writes a deployment environment's variables to `.alis/.env` in the product's clone |
 | `run.py` | Runs a service on the machine against a deployment environment: its variables, its key and the package registries |
 | `create_block.py` | Creates a code block from a service's files |
 | `merge_block.py` | Merges an installed block's branch into the main branches and pushes |
 
 `_alisx.py` is what they share: the sign-in, the calls to the API, names and folders, and git.
+
+`artifact.py`, in the `artifacts` skill, stands alone and needs no sign-in: `check` reads a page and reaches nothing, and `send` sends to an address the connector made for that one file, which is its leave.
 
 ## How sign-in works
 

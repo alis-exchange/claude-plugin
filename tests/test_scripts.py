@@ -206,6 +206,53 @@ class InstallingPackages(ScriptTest):
         self.assertIn("Left alone (Rust)", out)
         self.assertNotIn("registry-token", out + err)
 
+    def test_after_a_define_it_waits_for_its_own_languages_and_takes_that_version(self):
+        # The Go package is ready on the third ask; Swift never is, and is not waited for.
+        asks = []
+
+        def operation(body):
+            asks.append(body["name"])
+            go = "GENERATED" if len(asks) >= 3 else "GENERATING"
+            return {"name": body["name"], "done": False, "metadata": {
+                "@type": "type.googleapis.com/alis.os.gateway.v1.RunDefineMetadata", "version": "1.5.0" if len(asks) > 1 else "",
+                "artifacts": [
+                    {"name": "packages/alis.os.users.v1/versions/1.5.0/artifacts/golang_artifact_registry", "state": go},
+                    {"name": "packages/alis.os.users.v1/versions/1.5.0/artifacts/swift_package_registry", "state": "QUEUED"},
+                ]}}
+        self.platform.methods["OperationsService/GetOperation"] = operation
+        self.platform.methods["NeuronsService/GeneratePackageScripts"] = lambda body: {"scripts": [{
+            "workingDirectory": l["workingDirectory"], "language": l["language"],
+            "installPackages": "true", "upgradeDefined": "sed -i.bak 's#os/users v1.3.0#os/users v%s#' go.mod" % body["definedVersion"],
+        } for l in body["locations"]]}
+        self.machine.env["ALISX_DEFINE_ASK_EVERY"] = "0.01"
+        code, out, err = self.machine.run("install_packages.py", "alis.os.users.v1", "--after", "define-1", "--language", "go")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(asks, ["operations/define-1"] * 3)
+        self.assertEqual(self.platform.called("NeuronsService/GeneratePackageScripts")[0]["definedVersion"], "1.5.0")
+        self.assertIn("Defined 1.5.0", out)
+        self.assertIn("still generating, and not needed here: swift_package_registry", out)
+        self.assertIn("go.mod: the service's own package went from v1.3.0 to v1.5.0.", out)
+
+    def test_after_a_define_that_failed_nothing_is_installed(self):
+        self.platform.methods["OperationsService/GetOperation"] = lambda body: {"name": body["name"], "done": True, "error": {"code": 3, "message": "users.proto:12: field number 4 is used twice"}}
+        code, out, err = self.machine.run("install_packages.py", "alis.os.users.v1", "--after", "operations/define-2")
+        self.assertEqual(code, 1)
+        self.assertIn("field number 4 is used twice", err)
+        self.assertIn("Nothing was installed", err)
+        self.assertEqual(self.platform.called("NeuronsService/GeneratePackageScripts"), [])
+        # A package of this service's language that failed to generate stops it too.
+        self.platform.methods["OperationsService/GetOperation"] = lambda body: {"name": body["name"], "done": False, "metadata": {
+            "@type": "type.googleapis.com/alis.os.gateway.v1.RunDefineMetadata", "version": "1.5.0",
+            "artifacts": [{"name": "packages/alis.os.users.v1/versions/1.5.0/artifacts/golang_artifact_registry", "state": "FAILED", "errorMessage": "go vet failed"}]}}
+        code, out, err = self.machine.run("install_packages.py", "alis.os.users.v1", "--after", "operations/define-3", "--language", "go")
+        self.assertEqual(code, 1)
+        self.assertIn("golang_artifact_registry package failed to generate: go vet failed", err)
+        # What is no define is said so.
+        self.platform.methods["OperationsService/GetOperation"] = lambda body: {"name": body["name"], "done": True, "metadata": {"@type": "type.googleapis.com/alis.os.gateway.v1.RunBuildMetadata", "version": "1.0.1"}}
+        code, out, err = self.machine.run("install_packages.py", "alis.os.users.v1", "--after", "operations/build-1")
+        self.assertEqual(code, 2)
+        self.assertIn("is not a define", err)
+
     def test_auth_only_signs_in_and_changes_nothing_else(self):
         code, out, err = self.machine.run("install_packages.py", "alis.os.users.v1", "--auth-only")
         self.assertEqual(code, 0, out + err)

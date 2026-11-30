@@ -2,15 +2,22 @@
 """Take a service's defined packages into its code.
 
     install_packages.py <package id> [--version <version>]
+    install_packages.py <package id> --after <operation>
     install_packages.py <package id> --add
     install_packages.py <package id> --upgrade-all
     install_packages.py <package id> --auth-only
 
-Run it after a define has finished. It finds every manifest in the service's
-folder (go.mod, package.json, requirements.txt, pubspec.yaml), signs the
-machine in to the product's private package registries, and runs the commands
-AlisX generates for each: an install, then the service's own defined package
-at its newest version, or at exactly --version.
+It finds every manifest in the service's folder (go.mod, package.json,
+requirements.txt, pubspec.yaml), signs the machine in to the product's private
+package registries, and runs the commands AlisX generates for each: an
+install, then the service's own defined package at its newest version, or at
+exactly --version. It says which version the code moved from and to.
+
+Right after the connector's `define`, pass the operation it named with
+--after: the script waits until that define has generated the packages of the
+languages this service's code is written in (not the other languages, which
+take longer), then takes its version in. There is no need to wait for the
+define with the connector first.
 
 Never write registry settings or version pins by hand (.netrc, .npmrc, a
 `replace` in go.mod, a sed over a manifest): this script does both, and a
@@ -29,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -51,6 +59,12 @@ LABELS = {"GO": "Go", "NODE": "Node", "PYTHON": "Python", "DART": "Dart", "DOTNE
           "SWIFT": "Swift", "RUST": "Rust", "JAVA": "Java", "KOTLIN": "Kotlin"}
 ALIASES = {"go": "GO", "golang": "GO", "node": "NODE", "npm": "NODE", "pnpm": "NODE", "js": "NODE",
            "javascript": "NODE", "python": "PYTHON", "py": "PYTHON", "dart": "DART", "flutter": "DART"}
+# A define's generated packages are named by language: the one a manifest's
+# language waits for starts with this.
+GENERATED_AS = {"GO": "golang", "NODE": "ecmascript", "PYTHON": "python", "DART": "dart"}
+# How long a define is waited for, and how often it is asked how it stands.
+DEFINE_WAIT = int(os.environ.get("ALISX_DEFINE_WAIT") or 600)
+DEFINE_ASK_EVERY = float(os.environ.get("ALISX_DEFINE_ASK_EVERY") or 2)
 SKIPPED_FOLDERS = {".git", "vendor", "node_modules", ".venv", ".dart_tool", ".build", "target", ".gradle", ".alis"}
 
 
@@ -219,6 +233,75 @@ def sign_in_to_registries(product: str, languages: set) -> list:
     return written
 
 
+# --- a define that is still running -------------------------------------------
+
+
+def wait_for_define(operation: str, languages: set) -> str:
+    """Wait until a define has generated these languages' packages; its version."""
+    name = operation.strip()
+    if "/" not in name:
+        name = "operations/" + name
+    wanted = sorted(GENERATED_AS[language] for language in languages if language in GENERATED_AS)
+    labels = ", ".join(LABELS[language] for language in sorted(languages) if language in GENERATED_AS)
+    alisx.say("Waiting for the define %s to generate the %s package%s." % (name, labels, "" if len(wanted) == 1 else "s"))
+    started = time.time()
+    while True:
+        answer = alisx.api("OperationsService", "GetOperation", {"name": name})
+        kind = (answer.get("metadata") or {}).get("@type", "") + (answer.get("response") or {}).get("@type", "")
+        if kind and "RunDefine" not in kind:
+            raise alisx.Stop("%s is not a define, so it has no packages to wait for. Pass the operation the connector's `define` named." % name, alisx.EXIT_USAGE)
+        failure = answer.get("error") or {}
+        if failure.get("message") or failure.get("code"):
+            raise alisx.Stop(
+                "The define %s failed: %s. Nothing was installed. The connector says more: `read`, thing `%s`."
+                % (name, failure.get("message") or "no reason given", name)
+            )
+        said = answer.get("response") if answer.get("done") and answer.get("response") else answer.get("metadata") or {}
+        version = (said.get("version") or (answer.get("metadata") or {}).get("version") or "").lstrip("v")
+        states = {}
+        for artifact in said.get("artifacts") or []:
+            states[(artifact.get("name") or "").rsplit("/", 1)[-1]] = artifact
+        mine = {key: artifact for key, artifact in states.items() if any(key.startswith(prefix) for prefix in wanted)}
+        for key, artifact in sorted(mine.items()):
+            if artifact.get("state") == "FAILED":
+                raise alisx.Stop(
+                    "The define %s made version %s, but its %s package failed to generate: %s. Nothing was installed. "
+                    "The connector says more: `read`, thing `%s`."
+                    % (name, version or "?", key, artifact.get("errorMessage") or "no reason given", name)
+                )
+        ready = version and mine and all(artifact.get("state") == "GENERATED" for artifact in mine.values())
+        if ready or (answer.get("done") and version):
+            others = sorted(key for key, artifact in states.items() if key not in mine and artifact.get("state") not in ("GENERATED", "FAILED"))
+            alisx.say("Defined %s after %d s%s." % (version, time.time() - started, "; still generating, and not needed here: " + ", ".join(others) if others else ""))
+            return version
+        if answer.get("done"):
+            raise alisx.Stop("The define %s finished without naming a version. The connector says more: `read`, thing `%s`." % (name, name))
+        if time.time() - started > DEFINE_WAIT:
+            raise alisx.Stop(
+                "The define %s is still generating after %d s. Nothing was installed. Run this again with the same --after to wait on."
+                % (name, DEFINE_WAIT)
+            )
+        time.sleep(DEFINE_ASK_EVERY)
+
+
+def own_version(manifest: str, language: str, package: str) -> str:
+    """The version of the service's own defined package a manifest holds; "" when none."""
+    try:
+        text = Path(manifest).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    if language == "GO":
+        module = "alis.build/" + package.replace(".", "/")
+        if module.endswith("/v1"):
+            module = module[: -len("/v1")]
+        found = re.search(r"(?m)^\s*(?:require\s+)?%s\s+(v[^\s/]+)" % re.escape(module), text)
+        return found.group(1) if found else ""
+    if language == "NODE":
+        found = re.search(r'"@alis\.build/%s"\s*:\s*"([^"]+)"' % re.escape(package.replace(".", "-")), text)
+        return found.group(1) if found else ""
+    return ""
+
+
 # --- running what AlisX generated --------------------------------------------
 
 
@@ -254,6 +337,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Take a service's defined packages into its code.")
     parser.add_argument("package", help="the service's package id, for example alis.os.users.v1")
     parser.add_argument("--version", default="", help="the defined version to take, for example 1.4.0 (default: the newest)")
+    parser.add_argument("--after", default="", metavar="OPERATION", help="a define the connector just started (operations/<id>): wait for its packages of this service's languages, then take its version")
     parser.add_argument("--add", action="store_true", help="add the service's defined package to manifests that do not have it yet")
     parser.add_argument("--upgrade-all", action="store_true", help="upgrade every package, third-party ones too")
     parser.add_argument("--language", default="", help="only this language: go, node, python or dart")
@@ -262,6 +346,8 @@ def main() -> int:
     args = parser.parse_args()
     if sum((args.add, args.upgrade_all, args.auth_only)) > 1:
         parser.error("--add, --upgrade-all and --auth-only are each a run of their own")
+    if args.after and (args.version or args.upgrade_all or args.auth_only):
+        parser.error("--after takes the version its define made: leave out --version, --upgrade-all and --auth-only")
     action = "add" if args.add else "upgrade-all" if args.upgrade_all else "install"
 
     only = ""
@@ -302,15 +388,20 @@ def main() -> int:
         if location["language"] == "PYTHON":
             location["pythonPackageManager"] = "UV" if shutil.which("uv") else "PIP"
 
+    version = args.version.lstrip("v")
+    if args.after:
+        version = wait_for_define(args.after, languages)
+
     written = sign_in_to_registries(service.product_name, languages)
     if written:
         alisx.say("Signed this machine in to the product's package registries (%s), for about an hour." % ", ".join(written))
 
+    before = {location["manifestPath"]: own_version(location["manifestPath"], location["language"], service.package) for location in locations}
     answer = alisx.api("NeuronsService", "GeneratePackageScripts", {
         "neuron": alisx.service_name(service),
         "locations": locations,
         "targetPlatform": platform(),
-        "definedVersion": args.version.lstrip("v"),
+        "definedVersion": version,
     })
     own = {(location["workingDirectory"], location["language"]): location["usesScopedDefinedPackage"] for location in locations}
 
@@ -339,6 +430,13 @@ def main() -> int:
             "defined may still be generating: wait for the define with the connector's `wait`, "
             "then run this again." % "; ".join(failed)
         )
+    for location in locations:
+        was = before.get(location["manifestPath"], "")
+        now = own_version(location["manifestPath"], location["language"], service.package)
+        if now and now != was:
+            alisx.say("%s: the service's own package went from %s to %s." % (os.path.relpath(location["manifestPath"], str(folder)), was or "none", now))
+        elif now:
+            alisx.say("%s: the service's own package is at %s, as it was." % (os.path.relpath(location["manifestPath"], str(folder)), now))
     alisx.say("Done: %d location(s). Next: build and test, commit, `git.py push`, then the connector's `build`." % done)
     return 0
 

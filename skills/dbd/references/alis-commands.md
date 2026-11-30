@@ -12,11 +12,12 @@ When unsure what a connector call takes, ask its `describe` tool: `describe` wit
 | `git clone`, `git pull`, `git push` on a product's or the definitions repo | `git.py clone`, `git.py pull`, `git.py push` |
 | `alis define <package> --dry-run` | Connector: `read`, thing `services/<package>`, part `definition check`, with every `.proto` of the service's folder in `options.files` (`name` and `content`) |
 | `alis define <package>` | Connector: `define`, then `wait` on its operation |
-| `alis define <package> --install` | The same, then `install_packages.py <package> --version <the new version>` |
+| `alis define <package> --install` | Connector: `define`. Then `install_packages.py <package> --after <its operation>`, which waits for the define and installs: no `wait` first |
 | `alis packages install <package>` | `install_packages.py <package>` |
 | `alis packages upgrade <package>` | `install_packages.py <package>`, or with `--upgrade-all` for third-party packages too |
 | `alis packages add <package>` | `install_packages.py <package> --add` |
-| `alis build <package>` | Connector: `build`, then `wait`. Options may name deployment environments to deploy to once built |
+| `alis build <package>` | Connector: `build`, then `wait` |
+| `alis build <package> --deploy -e <environment>` | Connector: `build` with `options.environments`, then `wait`: one operation builds and deploys |
 | `alis deploy <package>` | Connector: `deploy`, with `version` and `environments`, then `wait` |
 | `alis operations wait <operation>` | Connector: `wait`, thing `operations/<id>` |
 | `alis logs`, build or deploy logs | Connector: `read`, thing `services/<package>`, part `logs`; or thing `operations/<id>`, part `build logs` or `deploy logs` |
@@ -30,7 +31,12 @@ When unsure what a connector call takes, ask its `describe` tool: `describe` wit
 | `alis blocks publish` | Connector: `publish`, thing `blocks/<block id>`, with the service in `options.package` |
 | `alis skills search`, `suggest`, `load` | Connector: `search`, kind `skill`; `read`, thing `skills/<id>` |
 | `alis skills create`, `edit`, `publish`, `share`, `feedback` | Connector: `create`, `update`, `share`, `send` on the skill |
-| `alis artifacts create` | Connector: `create`, kind `artifact`; a large or binary file through kind `upload` first |
+| `alis artifacts design` | Connector: `read`, thing `artifact-design` |
+| `alis artifacts check <path>` | `artifact.py check <path>`, the `artifacts` skill's script |
+| `alis artifacts create <path>` | A page being written now: connector `create`, kind `artifact`, its text in `options.files`. Files on disk: the `artifacts` skill's three steps (`create` kind `upload`, `artifact.py send`, `create` kind `artifact`) |
+| `alis artifacts versions upload` | The same, with kind `artifact version`, `in` `artifacts/<id>` |
+| `alis artifacts versions preview` | Connector: `read`, thing `artifacts/<id>`, part `preview` |
+| `alis artifacts publish`, `shares create` | Connector: `publish` (with `options.share` for the first link), `share` |
 | `alis ideate context <project>` | Connector: `read`, thing `ideas/<id>` |
 | `alis specialist ...` | Connector: `search`, `read`, `send` on conversations (`tickets/<id>`) |
 | `alis catch-up` | Connector: `read`, thing `catch-up` |
