@@ -46,6 +46,21 @@ def languages_of(folder: Path) -> set:
     return found
 
 
+def code_folder(folder: Path) -> Path:
+    """Where the service's code is: its folder, or the one folder in it that
+    holds a go.mod or package.json (backend/, as many services keep it)."""
+    if languages_of(folder):
+        return folder
+    holding = [sub for sub in sorted(folder.iterdir()) if sub.is_dir() and not sub.name.startswith(".")
+               and sub.name != "infra" and languages_of(sub)]
+    if len(holding) == 1:
+        return holding[0]
+    for sub in holding:
+        if sub.name == "backend" and "GO" in languages_of(sub):
+            return sub
+    return folder
+
+
 def read_dotenv(path: Path) -> dict:
     """The variables of an env file, as `set -a; . file` would set them."""
     values = {}
@@ -107,6 +122,7 @@ def main() -> int:
             "The service's folder %s is not on this machine. Clone the product first: "
             "git.py clone %s.%s" % (folder, service.organisation, service.product)
         )
+    folder = code_folder(folder)
     languages = languages_of(folder)
     if not command:
         for language in ("GO", "NODE"):

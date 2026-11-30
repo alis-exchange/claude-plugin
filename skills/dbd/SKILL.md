@@ -43,7 +43,7 @@ Each step says who does it.
 3. **Script.** Commit, then `git.py push` in the definitions repo.
 4. **Connector.** `define` the service, then `wait` on the operation it names. The answer gives the new version.
 5. **Script.** `install_packages.py <package id> --version <that version>`.
-6. **You.** Write the code, build it and test it. To run it against an environment: `run.py <package id> <environment>`.
+6. **You.** Write the code, build it and test it. Build and test with the product's package registries and an environment's variables through `run.py <package id> <environment> -- go build ./...` (or `go test ./...`); it runs in the folder that holds the code (`backend/` where the service keeps it there). Without `--` it runs the service.
 7. **Script.** Commit, then `git.py push` in the product's repo.
 8. **Connector.** `build` the service, `wait`, then `deploy` it. A production environment only on the person's own word.
 

@@ -305,6 +305,19 @@ class Running(ScriptTest):
         code, out, err = self.machine.run("run.py", "alis.os.users.v1", "Production", "--", *self.show)
         self.assertEqual(code, 1)
 
+    def test_code_kept_in_backend_runs_there(self):
+        # Services made from the usual template keep their Go code in
+        # backend/: the command runs there, signed in to its registries.
+        (self.folder / "go.mod").unlink()
+        (self.folder / "main.go").unlink()
+        backend = self.folder / "backend"
+        self.machine.write(backend, {"go.mod": "module alis.os.users.v1\n", "main.go": "package main\n"})
+        self.machine.write(self.folder / "infra", {"main.tf": "\n"})
+        code, out, err = self.machine.run("run.py", "alis.os.users.v1", "Development", "--", *self.show)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("seen true https://europe-west1-go.pkg.dev/proj/define-go,direct %s" % backend, out)
+        self.assertIn("machine europe-west1-go.pkg.dev", (self.machine.home / ".netrc").read_text())
+
     def test_a_service_with_no_usual_command_asks_for_one(self):
         (self.folder / "go.mod").unlink()
         code, out, err = self.machine.run("run.py", "alis.os.users.v1", "Development")
