@@ -13,15 +13,16 @@ The AlisX connector makes the artifact, its versions and its links. `scripts/art
 | --- | --- |
 | A page you are writing now: one HTML or Markdown file, or a few small text files | Do not write it to disk first. Put the text in the connector's `create`, kind `artifact`, `options.files` (path to text). One call, and the connector checks the page before it makes anything. |
 | Files already on disk: a folder with its assets, a report a program wrote, images, a PDF, anything large or not text | `artifact.py send`, below. Never type a file's content or its base64 into a call. |
-| A page on disk that changed | `artifact.py send` again, then `create`, kind `artifact version`, `in` `artifacts/<id>`. |
+| A page on disk that changed | `artifact.py send` again, then `create`, kind `artifact version`, `in` `artifacts/<id>`. When the page is already shared, add `options.publish` true: updating a shared page means the links people have show the new version. |
+| An artifact there already is, known by its title | `search`, kind `artifact`, with the title's words in `query`. |
 
 Before writing a page, read the design kit once: `read`, thing `artifact-design`. It gives the two lines for the page's head and the roles to style with. Style with the roles, never with the brand's colours, fonts or a copied logo: the page is then served in the account's brand, and follows it when it changes.
 
 ## From disk: three steps
 
 1. **Connector.** `create`, kind `upload`, with `options.files` naming what will be sent: `["<name>.zip"]` for a folder, the file's own name for one file. The answer gives an address for each name.
-2. **Script.** `artifact.py send <folder or file> --to '<address>'`. It checks the page, packs a folder into one .zip, sends it, and prints what was kept: `uploads/<id>/<name>`.
-3. **Connector.** `create`, kind `artifact`, with `options.title` and `options.uploaded_files` `{"<name>": "uploads/<id>/<name>"}`. A new version of an artifact there already is: kind `artifact version`, `in` `artifacts/<id>`, with the same `uploaded_files`.
+2. **Script.** `artifact.py send <folder or file> --to '<address>'`. It checks the page, packs a folder into one .zip, sends it, and prints what was kept: `uploads/<id>/<name>`. Do not run `check` first: `send` does.
+3. **Connector.** `create`, kind `artifact`, with `options.title` and `options.uploaded_files` `{"<name>": "uploads/<id>/<name>"}`. When the person asked for a link, make it in this same call: `options.publish` true, with the link's gate beside it (see Links). A new version of an artifact there already is: kind `artifact version`, `in` `artifacts/<id>`, with the same `uploaded_files`.
 
 An address takes its file again for 30 minutes. After a change to the page, repeat steps 2 and 3 only. One address takes at most 30 MB.
 
@@ -43,8 +44,8 @@ Fix what the check names and run it again. Do not rename things to get past it.
 ## Links
 
 - A new artifact is private. Its answer carries an address for the person to look at it, good for 15 minutes; `read`, thing `artifacts/<id>`, part `preview` makes a new one.
-- A link that lasts is made by publishing: `publish`, thing `artifacts/<id>`, with `options.share` true. Publish only when the person asked for a link or to share the page.
-- "A link, but keep it private for now" is a published link that only they can open: `options.emails` holding their own address alone. They can widen it later.
+- A link that lasts is made by publishing. Publish only when the person asked for a link or to share the page. When the artifact is being made: `options.publish` true in that `create`. Later: `publish`, thing `artifacts/<id>`, with `options.share` true.
+- "A link only I can open" or "a link, but keep it private for now" is a published link whose `options.emails` holds their own address alone. They can widen it later.
 - Other gates on a link: `password`, `emails` and `domains` (each verified), `verify_email`, `expires`.
 - A PDF of a page: `options.pdf` true when the artifact or the version is made.
 
