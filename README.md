@@ -60,7 +60,7 @@ The scripts call the public API in JSON over HTTPS: `POST https://api.alisx.com/
 | --- | --- | --- |
 | `ALISX_PLUGIN_HOME` | `~/.alisx/plugin` | Where the sign-in is kept |
 | `ALISX_API_URL` | `https://api.alisx.com`, or `https://api.alisx.dev` for a Development sign-in | The API's address |
-| `ALISX_GIT_URL` | `https://git.{organisation}.alis.dev/{organisation}` | A build environment's git host |
+| `ALISX_GIT_URL` | `https://git.{organisation}.alis.dev/{organisation}`, or `https://git.{organisation}.alisdev.dev/{organisation}` for a Development sign-in | A build environment's git host |
 | `ALIS_WORKSPACE_ROOT` | `~/alis.build` | Where products are cloned, as for the AlisX CLI |
 
 ## What the scripts depend on

@@ -472,6 +472,32 @@ class Git(ScriptTest):
         self.assertRegex(asked.stdout, r"password=\S+\.\S+\.signature")
         self.assertNotIn("from-another-helper", asked.stdout)
 
+    def test_the_git_host_is_the_sign_ins_environments(self):
+        # Development's build environments are on a domain of their own, as
+        # its API is, and the sign-in says which environment it belongs to.
+        kept = self.machine.home / ".alisx" / "plugin" / "sign-in.json"
+        sign_in = json.loads(kept.read_text())
+        env = {name: value for name, value in self.machine.env.items() if name not in ("ALISX_GIT_URL", "ALISX_API_URL")}
+        for identity, git, api in (
+            ("https://identity.alisx.com", "https://git.dev7.alis.dev/dev7", "https://api.alisx.com"),
+            ("https://identity.alisx.dev", "https://git.dev7.alisdev.dev/dev7", "https://api.alisx.dev"),
+        ):
+            kept.write_text(json.dumps(dict(sign_in, identity=identity)))
+            asked = subprocess.run(
+                [sys.executable, "-c",
+                 "import sys; sys.path.insert(0, %r); import _alisx\n"
+                 "print(_alisx.git_host('dev7'), _alisx.api_address(_alisx.load_sign_in()['identity']))" % str(SCRIPTS)],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            )
+            self.assertEqual(asked.returncode, 0, asked.stderr)
+            self.assertEqual(asked.stdout.split(), [git, api], identity)
+        # A host that was set is the one used, whatever the sign-in.
+        asked = subprocess.run(
+            [sys.executable, "-c", "import sys; sys.path.insert(0, %r); import _alisx\nprint(_alisx.git_host('dev7'))" % str(SCRIPTS)],
+            env=dict(env, ALISX_GIT_URL="https://git.example.test/{organisation}/"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        self.assertEqual(asked.stdout.strip(), "https://git.example.test/dev7", asked.stderr)
+
     def test_pull_rebase_puts_this_checkouts_commits_on_top(self):
         self.machine.run("git.py", "clone", "alis.os")
         seed = self.machine.root / "seed-alis-os"

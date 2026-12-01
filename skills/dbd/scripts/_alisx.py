@@ -145,13 +145,19 @@ def forget_sign_in() -> bool:
     return removed
 
 
+def development(identity: str) -> bool:
+    """Whether an identity service is Development's. Each environment has its
+    own addresses (the API, git), and a sign-in says which it belongs to."""
+    host = urllib.parse.urlparse(identity).hostname or ""
+    return host.endswith(".alisx.dev")
+
+
 def api_address(identity: str) -> str:
     """The API's address for an identity service: each environment has its own."""
     override = os.environ.get("ALISX_API_URL")
     if override:
         return override.rstrip("/")
-    host = urllib.parse.urlparse(identity).hostname or ""
-    return "https://api.alisx.dev" if host.endswith(".alisx.dev") else "https://api.alisx.com"
+    return "https://api.alisx.dev" if development(identity) else "https://api.alisx.com"
 
 
 # --- talking to the identity service and the API ----------------------------
@@ -478,6 +484,13 @@ def git_ok(directory, *args, remote: bool = False) -> bool:
 
 
 def git_host(organisation: str) -> str:
-    """A build environment's git host. Its repos: `proto`, and one per product."""
-    template = os.environ.get("ALISX_GIT_URL") or "https://git.{organisation}.alis.dev/{organisation}"
+    """A build environment's git host. Its repos: `proto`, and one per product.
+
+    Development's build environments are on a domain of their own, as its API
+    is: which one is meant is read from the sign-in.
+    """
+    template = os.environ.get("ALISX_GIT_URL")
+    if not template:
+        domain = "alisdev.dev" if development(load_sign_in()["identity"]) else "alis.dev"
+        template = "https://git.{organisation}." + domain + "/{organisation}"
     return template.format(organisation=organisation).rstrip("/")
