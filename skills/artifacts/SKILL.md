@@ -1,6 +1,6 @@
 ---
 name: artifacts
-description: Share a page, report, deck or file as an AlisX artifact, a private versioned link served in the account's brand, from this machine. Carries artifact.py, which checks that a page works in the artifacts sandbox and sends a file or a whole folder from disk for the AlisX connector to make the artifact from. Use when asked to share, publish or send a link to an HTML or Markdown page, a report, a dashboard or a file, when a page already on disk has to become an artifact or a new version of one, or when a connector answer or a skill names artifact.py or an `alis artifacts` command.
+description: Share a page, report, deck or file as an artifact on the AlisX Platform, a private versioned link served in the account's brand, from this machine. Carries artifact.py, which checks that a page works in the artifacts sandbox and sends a file or a whole folder from disk for the AlisX connector to make the artifact from. Use when asked to share, publish or send a link to an HTML or Markdown page, a report, a dashboard or a file, when a page already on disk has to become an artifact or a new version of one, or when a connector answer or a skill names artifact.py or an `alis artifacts` command.
 ---
 
 # Pages and files as links

@@ -1,23 +1,27 @@
 {
   "name": "alisx",
   "owner": {
-    "name": "AlisX"
+    "name": "Alis Exchange"
   },
+  "description": "AlisX for Claude, published by Alis Exchange.",
   "plugins": [
     {
-      "name": "alis",
+      "name": "alisx",
       "source": "./",
-      "description": "AlisX in Claude: the AlisX connector for the platform's work, and the dbd skill with the scripts for what has to happen on the machine.",
-      "version": "1.0.0",
+      "description": "AlisX is the agent-native platform that brings structure to how and where AI work happens. With it, Claude works from your team's skills in the AlisX Skill Store, from your projects, interviews and artifacts in Alis Ideate, and from your build environments in Alis Build, where it defines, builds and deploys your services from where your code is. When you need a person, it writes to AlisX Specialists.",
+      "version": "2.0.0",
       "author": {
-        "name": "AlisX"
+        "name": "Alis Exchange"
       },
-      "homepage": "https://github.com/alis-exchange/claude-plugin",
+      "homepage": "https://alisx.com",
       "repository": "https://github.com/alis-exchange/claude-plugin",
       "license": "MIT",
       "keywords": [
-        "alis",
         "alisx",
+        "skills",
+        "ideate",
+        "interviews",
+        "artifacts",
         "build",
         "define",
         "deploy"

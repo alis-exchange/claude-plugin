@@ -135,7 +135,7 @@ def pull_repo(repo: Path, rebase: bool = False) -> str:
             return "%s: %s is not on the remote yet, so there is nothing to pull." % (repo, branch)
         if "not possible to fast-forward" in said or "diverg" in said or "overwritten" in said:
             raise alisx.Stop(
-                "%s could not be brought up to date: %s and its remote have each moved, "
+                "%s couldn't be brought up to date: %s and its remote have each moved, "
                 "or local changes are in the way. Nothing was changed. To put this "
                 "checkout's own commits on top of the remote's, run `git.py pull --rebase`.\n%s"
                 % (repo, branch, failed.output.strip())
@@ -168,7 +168,7 @@ def rebase_repo(repo: Path, branch: str) -> str:
             alisx.git_ok(repo, *off, "rebase", "--abort")
         where = (" Both changed: %s." % ", ".join(conflicts.split())) if conflicts else ""
         raise alisx.Stop(
-            "%s could not be rebased onto origin/%s, so it was left as it was, at %s.%s "
+            "%s couldn't be rebased onto origin/%s, so it was left as it was, at %s.%s "
             "Resolve it with plain git (git rebase origin/%s, fix each file, git rebase --continue), "
             "then git.py push.\n%s" % (repo, branch, before[:12], where, branch, failed.output.strip())
         )

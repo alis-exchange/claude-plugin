@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Take a service's defined packages into its code.
 
-    install_packages.py <package id> [--version <version>]
-    install_packages.py <package id> --after <operation>
-    install_packages.py <package id> --add
-    install_packages.py <package id> --upgrade-all
-    install_packages.py <package id> --auth-only
+    install_packages.py <package ID> [--version <version>]
+    install_packages.py <package ID> --after <operation>
+    install_packages.py <package ID> --add
+    install_packages.py <package ID> --upgrade-all
+    install_packages.py <package ID> --auth-only
 
 It finds every manifest in the service's folder (go.mod, package.json,
 requirements.txt, pubspec.yaml), signs the machine in to the product's private
@@ -335,7 +335,7 @@ def commands_for(script: dict, action: str, own: bool) -> list:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Take a service's defined packages into its code.")
-    parser.add_argument("package", help="the service's package id, for example alis.os.users.v1")
+    parser.add_argument("package", help="the service's package ID, for example alis.os.users.v1")
     parser.add_argument("--version", default="", help="the defined version to take, for example 1.4.0 (default: the newest)")
     parser.add_argument("--after", default="", metavar="OPERATION", help="a define the connector just started (operations/<id>): wait for its packages of this service's languages, then take its version")
     parser.add_argument("--add", action="store_true", help="add the service's defined package to manifests that do not have it yet")

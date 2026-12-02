@@ -1,6 +1,6 @@
 ---
 name: dbd
-description: Work on an Alis Build service's code on this machine, from clone to deploy. Carries scripts for what the AlisX connector cannot do itself: clone, pull and push a product's repos (git.py), install a defined version's packages (install_packages.py), write an environment's variables to a local env file (fetch_envs.py), run a service here against an environment (run.py), create or merge a code block (create_block.py, merge_block.py), and connect this machine (connect.py). Clones live under ~/alis.build/{build environment}/ (or ALIS_WORKSPACE_ROOT): build/{product}/{service}/v{N} holds a service's code, define/{build environment}/{product}/{service}/v{N} its protos. Use when changing a service's protos or code, running Define, Build, Deploy, when a connector answer names one of these scripts or a local step, when a skill names an `alis` command and the CLI is not installed, or when a script says the machine is not connected. Plain git fails on these repos; hand-written registry files and version pins go stale.
+description: Work on a service's code in Alis Build where the code is, from clone to deploy (Define, Build, Deploy). Carries scripts for what the AlisX connector cannot do itself: clone, pull and push a product's repos (git.py), install a defined version's packages (install_packages.py), write a deployment environment's variables to a local env file (fetch_envs.py), run a service here against a deployment environment (run.py), create or merge a code block (create_block.py, merge_block.py), and connect this machine (connect.py). Use when changing a service's protos or code, running Define, Build, Deploy, when a connector answer names one of these scripts or a local step, when a skill names an `alis` command and the CLI is not installed, or when a script says the machine is not connected. Plain git fails on these repos; hand-written registry files and version pins go stale.
 ---
 
 # Define, Build, Deploy from this machine
@@ -15,15 +15,15 @@ They are in `scripts/`, beside this file. Run one as `python3 <this skill's fold
 | --- | --- |
 | `git.py clone <build environment>.<product>` | Clones the product's code and its build environment's definitions |
 | `git.py pull [--rebase]`, `git.py push` | Pulls or pushes the branch checked out in the repo it is run in; `--rebase` puts this checkout's commits on top of the remote's, and undoes a rebase that stops |
-| `install_packages.py <package id>` | Takes the service's defined packages into its code, at the newest version unless `--version` names one, and says which version the code moved from and to. `--after <operation>` first waits for a define that is still running; `--auth-only` only signs in to the package registries |
-| `fetch_envs.py <build environment>.<product> <environment>` | Writes an environment's variables to `.alis/.env` in the product's clone |
-| `run.py <package id> <environment> [-- <command>]` | Runs the service here against an environment: its variables, its key and the package registries, then `go run .`, `npm start` or the command given |
+| `install_packages.py <package ID>` | Takes the service's defined packages into its code, at the newest version unless `--version` names one, and says which version the code moved from and to. `--after <operation>` first waits for a define that is still running; `--auth-only` only signs in to the package registries |
+| `fetch_envs.py <build environment>.<product> <deployment environment>` | Writes a deployment environment's variables to `.alis/.env` in the product's clone |
+| `run.py <package ID> <deployment environment> [-- <command>]` | Runs the service here against a deployment environment: its variables, its key and the package registries, then `go run .`, `npm start` or the command given |
 | `create_block.py`, `merge_block.py` | Code blocks: see `references/blocks.md` |
 | `connect.py <code> ...` | Connects this machine, with the code the connector hands out |
 
 ## Where things are
 
-A service is named by its package id. `alis.os.users.v1` is the build environment `alis`, the product `os`, the service `users`, version `v1`.
+A service is named by its package ID. `alis.os.users.v1` is the build environment `alis`, the product `os`, the service `users`, version `v1`.
 
 ```
 ~/alis.build/<build environment>/define/<build environment>/<product>/<service>/v<N>   its protos
@@ -39,15 +39,15 @@ Creating a service with the connector makes its record and no folders. Make the 
 Each step says who does it.
 
 1. **Script.** `git.py clone <build environment>.<product>` once. Later, `git.py pull <build environment>.<product>` before starting.
-2. **You.** Edit the protos. Check them before pushing with the connector: `read`, thing `services/<package id>`, part `definition check`, with `options.files` holding every `.proto` file of the service's folder, each as `{"name": "<file>.proto", "content": "<its text>"}`.
+2. **You.** Edit the protos. Check them before pushing with the connector: `read`, thing `services/<package ID>`, part `definition check`, with `options.files` holding every `.proto` file of the service's folder, each as `{"name": "<file>.proto", "content": "<its text>"}`.
 3. **Script.** Commit, then `git.py push` in the definitions repo.
 4. **Connector.** `define` the service. Its answer names an operation.
-5. **Script.** `install_packages.py <package id> --after <that operation>`. It waits for the define's packages in the languages the code is written in, then takes the new version into the code: do not `wait` on the define with the connector first.
-6. **You.** Write the code, build it and test it. Build and test with the product's package registries and an environment's variables through `run.py <package id> <environment> -- go build ./...` (or `go test ./...`); it runs in the folder that holds the code (`backend/` where the service keeps it there). Without `--` it runs the service.
+5. **Script.** `install_packages.py <package ID> --after <that operation>`. It waits for the define's packages in the languages the code is written in, then takes the new version into the code: do not `wait` on the define with the connector first.
+6. **You.** Write the code, build it and test it. Build and test with the product's package registries and a deployment environment's variables through `run.py <package ID> <deployment environment> -- go build ./...` (or `go test ./...`); it runs in the folder that holds the code (`backend/` where the service keeps it there). Without `--` it runs the service.
 7. **Script.** Commit, then `git.py push` in the product's repo.
 8. **Connector.** `build` the service with the deployment environments to ship to in `options.environments`: it builds and then deploys there as one operation, so there is one thing to `wait` on. `wait` answers within a minute with how it stands; call it again until it is done. A production environment only on the person's own word. `deploy` is for a version that is already built.
 
-A change that touches no proto starts at step 6. To take a newer definition that is already defined into the code, run `install_packages.py <package id>` alone: it finds the newest version itself, so there is nothing to look up first. Define, build and deploy read what was pushed, never what is only on this machine: an unpushed commit does not exist for them.
+A change that touches no proto starts at step 6. To take a newer definition that is already defined into the code, run `install_packages.py <package ID>` alone: it finds the newest version itself, so there is nothing to look up first. Define, build and deploy read what was pushed, never what is only on this machine: an unpushed commit does not exist for them.
 
 ## When a script says the machine is not connected
 
@@ -61,7 +61,7 @@ Never repeat the code in an answer, and never write it to a file. One connect la
 
 The machine stays signed in as the person who connected it, also after the connector is signed in as someone else. `connect.py --status` says who that is, and a script the git host refuses ("not found", 403) says who it ran as and whether to connect again.
 
-`Could not reach <host>` is a different failure, and `connect` does not fix it. The machine has no network path to that host. In a cloud session, the environment's allowed domains have to include it; tell the person which host.
+`Couldn't reach <host>` is a different failure, and `connect` does not fix it. The machine has no network path to that host. In a cloud session, the environment's allowed domains have to include it; tell the person which host.
 
 ## Rules
 

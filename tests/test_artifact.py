@@ -273,7 +273,7 @@ class Checking(ArtifactTest):
         self.assertEqual(result["entrypoint"], "report.html")
         code, out, err = self.run_script("check", folder / "absent")
         self.assertEqual(code, 1)
-        self.assertIn("Could not read", err)
+        self.assertIn("Couldn't read", err)
         self.assertEqual(out, "")
 
     def test_the_corners_are_read_as_the_cli_reads_them(self):
@@ -525,12 +525,12 @@ class Sending(ArtifactTest):
         folder = self.bundle(GOOD_BUNDLE, "site")
         code, out, err = self.send(folder, "site.zip", address="http://127.0.0.1:%d/uploads/%s/site.zip" % (port, TOKEN))
         self.assertEqual((code, out), (1, ""))
-        self.assertTrue(err.startswith("Could not reach 127.0.0.1 ("), err)
+        self.assertTrue(err.startswith("Couldn't reach 127.0.0.1 ("), err)
         self.assertIn("Nothing was sent. In a cloud session the environment's allowed domains must include it; otherwise check the network and run this again.", err)
         # https to a server that speaks none: the same line, whatever the reason.
         code, out, err = self.send(folder, "site.zip", address=self.uploads.address("site.zip").replace("http://", "https://"))
         self.assertEqual(code, 1)
-        self.assertTrue(err.startswith("Could not reach 127.0.0.1 ("), err)
+        self.assertTrue(err.startswith("Couldn't reach 127.0.0.1 ("), err)
         self.assertNotIn("Traceback", err)
 
     def test_an_address_that_is_not_one_is_refused_without_saying_it(self):

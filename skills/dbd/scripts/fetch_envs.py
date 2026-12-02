@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a deployment environment's variables to a local env file.
 
-    fetch_envs.py <build environment>.<product> <environment> [--production]
+    fetch_envs.py <build environment>.<product> <deployment environment> [--production]
 
 It only reads: nothing about the environment changes. Changing a variable is
 the connector's work (`update`, part variables), never this script's.
@@ -131,7 +131,7 @@ def fetch(product: str, wanted: str, production: bool, output: str = "") -> tupl
 def main() -> int:
     parser = argparse.ArgumentParser(description="Write a deployment environment's variables to a local env file.")
     parser.add_argument("product", help="<build environment>.<product>, for example alis.os")
-    parser.add_argument("environment", help="the deployment environment, by name or id, for example Development")
+    parser.add_argument("environment", help="the deployment environment, by name or ID, for example Development")
     parser.add_argument("--production", action="store_true",
                         help="pass only when the person said, in this conversation, to fetch a production environment's values")
     parser.add_argument("--output", help="the folder to write .env and key.json in (default: .alis in the product's clone)")
@@ -144,7 +144,7 @@ def main() -> int:
     alisx.say("Names: " + ", ".join(names))
     alisx.say("Never print these files or their values. To run a command with them:")
     alisx.say('  set -a; . "%s"; set +a; <command>' % env_path)
-    alisx.say("To run the service itself with them, signed in to its package registries: run.py <package id> %s" % args.environment)
+    alisx.say("To run the service itself with them, signed in to its package registries: run.py <package ID> %s" % args.environment)
     return 0
 
 

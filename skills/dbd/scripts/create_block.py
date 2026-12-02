@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Create a code block from a service's code.
 
-    create_block.py <block id> <package id> --account accounts/<id> --name "<display name>"
+    create_block.py <code block ID> <package ID> --account accounts/<id> --name "<display name>"
     create_block.py ... --confirm
 
 A code block is a service's code, its Terraform and its protos, packaged for
@@ -44,11 +44,11 @@ SKILL_TEMPLATE = """%(front)s# %(name)s
 Step-by-step instructions an agent should follow to work with this block.
 
 <!--
-This .skill/ folder becomes the block's skill in the AlisX skill registry once
+This .skill/ folder becomes the block's skill in the AlisX Skill Store once
 any version of the block is published (the most stable available release
 supplies the skill's content).
 
-The skill's id (front-matter name) is set automatically to block-%(block)s;
+The skill's ID (front-matter name) is set automatically to block-%(block)s;
 any name added here is overridden. If description is omitted, the block's
 overview is used.
 
@@ -125,20 +125,20 @@ def encoded(files: list) -> list:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Create a code block from a service's code.")
-    parser.add_argument("block", help="the new block's id: lowercase letters, digits and hyphens, for example sendgrid")
-    parser.add_argument("package", help="the service whose code seeds the block, by package id, for example alis.os.mail.v1")
-    parser.add_argument("--account", required=True, help="the account that will own the block: accounts/<id>, from the connector")
-    parser.add_argument("--name", required=True, help='the block\'s display name, for example "SendGrid Email Dispatcher"')
-    parser.add_argument("--tagline", default="", help="a short line on what the block does")
+    parser.add_argument("block", help="the new code block's ID: lowercase letters, digits and hyphens, for example sendgrid")
+    parser.add_argument("package", help="the service whose code seeds the code block, by package ID, for example alis.os.mail.v1")
+    parser.add_argument("--account", required=True, help="the account that will own the code block: accounts/<id>, from the connector")
+    parser.add_argument("--name", required=True, help='the code block\'s display name, for example "SendGrid Email Dispatcher"')
+    parser.add_argument("--tagline", default="", help="a short line on what the code block does")
     parser.add_argument("--confirm", action="store_true", help="send the files. Pass it only after the person saw what goes and said yes")
     args = parser.parse_args()
 
     if not BLOCK_ID.match(args.block):
-        raise alisx.Stop("%r is not a block id: lowercase letters, digits and hyphens only, starting with a letter." % args.block, alisx.EXIT_USAGE)
+        raise alisx.Stop("%r is not a code block ID: lowercase letters, digits and hyphens only, starting with a letter." % args.block, alisx.EXIT_USAGE)
     if not args.account.startswith("accounts/"):
         raise alisx.Stop("%r is not an account. Name it accounts/<id>: the connector lists them (search, kind \"code block account\")." % args.account, alisx.EXIT_USAGE)
     if not args.name.strip():
-        raise alisx.Stop("Give the block a display name with --name.", alisx.EXIT_USAGE)
+        raise alisx.Stop("Give the code block a display name with --name.", alisx.EXIT_USAGE)
 
     service = alisx.Service(args.package)
     folder = service.build_folder
@@ -157,13 +157,13 @@ def main() -> int:
         raise alisx.Stop("No files were found to contribute in %s." % folder)
     if files.total > TOTAL_CAP:
         raise alisx.Stop(
-            "The service's files total %s, above the %s limit for a block. Largest: %s. "
-            "Remove artifacts or use a leaner service." % (size(files.total), size(TOTAL_CAP), files.largest(3))
+            "The service's files total %s, above the %s limit for a code block. Largest: %s. "
+            "Remove build output or fixtures, or start from a leaner service." % (size(files.total), size(TOTAL_CAP), files.largest(3))
         )
 
     if made:
-        alisx.say("Created %s: it becomes the block's skill on its first published version. Fill it in." % (folder / ".skill" / "SKILL.md"))
-    alisx.say("Block %s (%s), owned by %s, from %s:" % (args.block, args.name, args.account, service.package))
+        alisx.say("Created %s: it becomes the code block's skill on its first published version. Fill it in." % (folder / ".skill" / "SKILL.md"))
+    alisx.say("Code block %s (%s), owned by %s, from %s:" % (args.block, args.name, args.account, service.package))
     alisx.say("  code:      %d file(s) from %s" % (len(files.build), folder))
     alisx.say("  Terraform: %d file(s) from %s" % (len(files.infra), folder / "infra"))
     alisx.say("  protos:    %d file(s) from %s" % (len(files.proto), service.define_folder))
@@ -173,7 +173,7 @@ def main() -> int:
 
     if not args.confirm:
         alisx.say()
-        alisx.say("Nothing was sent. These files leave the machine when the block is created: show")
+        alisx.say("Nothing was sent. These files leave the machine when the code block is created: show")
         alisx.say("the person this, and run the same command with --confirm on their yes.")
         return 0
 
@@ -188,10 +188,10 @@ def main() -> int:
         "protoFiles": encoded(files.proto),
     })
     alisx.say()
-    alisx.say("Created the block %s." % (answer.get("block") or "blocks/" + args.block))
+    alisx.say("Created the code block %s." % (answer.get("block") or "blocks/" + args.block))
     if answer.get("instance"):
         alisx.say("Its source instance, to publish versions from: %s" % answer["instance"])
-    alisx.say("Next: commit and push the service (git.py push), then publish the block's first")
+    alisx.say("Next: commit and push the service (git.py push), then publish the code block's first")
     alisx.say("version with the connector: `publish`, thing blocks/%s, options.package %s." % (args.block, service.package))
     alisx.say("A version is made from pushed commits.")
     return 0

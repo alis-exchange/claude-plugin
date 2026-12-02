@@ -62,7 +62,7 @@ def main() -> int:
         )
     except alisx.Stop as unchecked:
         raise alisx.Stop(
-            "The sign-in was kept, but it could not be checked against the AlisX API, so "
+            "The sign-in was kept, but it couldn't be checked against the AlisX API, so "
             "the scripts may not work yet. The code is used up: do not ask for another "
             "until the API can be reached. (%s)" % unchecked
         )

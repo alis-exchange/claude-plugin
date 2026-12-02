@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a service on this machine against a deployment environment.
 
-    run.py <package id> <environment> [--production] [--fresh] [-- <command> ...]
+    run.py <package ID> <deployment environment> [--production] [--fresh] [-- <command> ...]
 
 It does what running a service by hand takes, in one step:
 
@@ -107,9 +107,9 @@ def main() -> int:
         at = argv.index("--")
         argv, command = argv[:at], argv[at + 1:]
     parser = argparse.ArgumentParser(description="Run a service on this machine against a deployment environment.",
-                                     usage="run.py <package id> <environment> [--production] [--fresh] [-- <command> ...]")
-    parser.add_argument("package", help="the service's package id, for example alis.os.users.v1")
-    parser.add_argument("environment", help="the deployment environment, by name or id, for example Development")
+                                     usage="run.py <package ID> <deployment environment> [--production] [--fresh] [-- <command> ...]")
+    parser.add_argument("package", help="the service's package ID, for example alis.os.users.v1")
+    parser.add_argument("environment", help="the deployment environment, by name or ID, for example Development")
     parser.add_argument("--production", action="store_true",
                         help="pass only when the person said, in this conversation, to run against a production environment")
     parser.add_argument("--fresh", action="store_true", help="fetch the environment's values again, even if a fetch of the last 12 hours is kept")

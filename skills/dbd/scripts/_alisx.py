@@ -166,7 +166,7 @@ def api_address(identity: str) -> str:
 def _unreachable(url: str, reason) -> Stop:
     host = urllib.parse.urlparse(url).hostname or url
     return Stop(
-        "Could not reach %s (%s). Nothing was changed. In a cloud session the "
+        "Couldn't reach %s (%s). Nothing was changed. In a cloud session the "
         "environment's allowed domains must include it; otherwise check the network "
         "and run this again." % (host, reason)
     )
@@ -291,6 +291,27 @@ def access_token(fresh: bool = False, need: int = 120) -> str:
     return token
 
 
+# What a script was doing, in the person's words, for a refusal to name it.
+DOING = {
+    ("IdentityService", "RetrieveMe"): "say who is signed in",
+    ("NeuronsService", "ListNeurons"): "list the product's services",
+    ("NeuronsService", "GeneratePackageScripts"): "give the commands that install the packages",
+    ("ProductsService", "GenerateRegistryCredentials"): "sign in to the product's package registries",
+    ("OperationsService", "GetOperation"): "say how the define stands",
+    ("EnvironmentsService", "GetEnvironment"): "read the deployment environment",
+    ("EnvironmentsService", "ListEnvironments"): "list the deployment environments",
+    ("BlocksService", "CreateBlock"): "create the code block",
+    ("BlocksService", "ListBlockInstances"): "list where the code block is installed",
+}
+
+
+def refused(service: str, method: str, said: str) -> str:
+    doing = DOING.get((service, method))
+    if doing:
+        return "AlisX refused to %s: %s (%s.%s)" % (doing, said, service, method)
+    return "AlisX refused %s.%s: %s" % (service, method, said)
+
+
 def api(service: str, method: str, body: dict | None = None) -> dict:
     """Call one method of the AlisX API as the person, in JSON."""
     sign_in = load_sign_in()
@@ -313,28 +334,28 @@ def api(service: str, method: str, body: dict | None = None) -> dict:
             "connector's `connect` tool again and run the command its answer gives." % said
         )
     if word == "permission_denied":
-        raise ApiError(word, "AlisX refused %s.%s: %s. The person signed in may not do this." % (service, method, said))
+        raise ApiError(word, refused(service, method, said) + ". The person signed in may not do this.")
     if word == "unimplemented" or status == 404:
         raise ApiError(
             "unimplemented",
             "The AlisX API here does not have %s.%s yet (%s). The plugin is newer than "
             "the API it reached; tell the person." % (service, method, said),
         )
-    raise ApiError(word, "AlisX refused %s.%s: %s" % (service, method, said))
+    raise ApiError(word, refused(service, method, said))
 
 
 # --- names and folders -------------------------------------------------------
 
 
 class Service:
-    """A service by its package id: <build environment>.<product>.<path...>.v<N>."""
+    """A service by its package ID: <build environment>.<product>.<path...>.v<N>."""
 
     def __init__(self, package: str):
         parts = package.strip().split(".")
         last = parts[-1] if parts else ""
         if len(parts) < 4 or not all(parts) or not (last[:1] == "v" and last[1:].isdigit()):
             raise Stop(
-                "%r is not a package id. A service is named <build environment>."
+                "%r is not a package ID. A service is named <build environment>."
                 "<product>.<service>.v<N>, for example alis.os.users.v1." % package,
                 EXIT_USAGE,
             )
@@ -398,7 +419,7 @@ def service_name(service: Service) -> str:
     while True:
         answer = api("NeuronsService", "ListNeurons", {"parent": service.product_name, "pageSize": PAGE_SIZE, "pageToken": page})
         for neuron in answer.get("neurons", []):
-            # The API gives a service's package id bare (alis.os.users.v1) or as
+            # The API gives a service's package ID bare (alis.os.users.v1) or as
             # a name (packages/alis.os.users.v1), and a new service has none yet:
             # its resource name ends in the id with dashes (users-v1).
             package = (neuron.get("packageId") or "").removeprefix("packages/")
@@ -408,7 +429,7 @@ def service_name(service: Service) -> str:
         if not page:
             break
     raise Stop(
-        "AlisX has no service %s in the product %s.%s. Check the package id, or create "
+        "AlisX has no service %s in the product %s.%s. Check the package ID, or create "
         "the service with the connector first." % (service.package, service.organisation, service.product)
     )
 
@@ -531,5 +552,6 @@ def git_host(organisation: str) -> str:
     template = os.environ.get("ALISX_GIT_URL")
     if not template:
         domain = "alisdev.dev" if development(load_sign_in()["identity"]) else "alis.dev"
-        template = "https://git.{organisation}." + domain + "/{organisation}"
-    return template.format(organisation=organisation).rstrip("/")
+        template = "https://git.{build_environment}." + domain + "/{build_environment}"
+    # {organisation} is the older name for the same field, kept for settings made before.
+    return template.format(build_environment=organisation, organisation=organisation).rstrip("/")

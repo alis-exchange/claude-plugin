@@ -1,6 +1,6 @@
 # When a skill or an answer names an `alis` command
 
-Many skills in the registry were written for the AlisX CLI (`alis ...`) or for an older connector. Where the CLI is not installed, the same work is done by a connector tool or by one of this skill's scripts. Follow the skill's steps and substitute from the tables.
+Many skills in the AlisX Skill Store were written for the AlisX CLI (`alis ...`) or for an older connector. Where the CLI is not installed, the same work is done by a connector tool or by one of this skill's scripts. Follow the skill's steps and substitute from the tables.
 
 When unsure what a connector call takes, ask its `describe` tool: `describe` with a tool and a kind (`create service`) lists every option. When a call is refused, its answer says what to change: never install the AlisX CLI to get round it.
 
@@ -22,13 +22,13 @@ When unsure what a connector call takes, ask its `describe` tool: `describe` wit
 | `alis operations wait <operation>` | Connector: `wait`, thing `operations/<id>` |
 | `alis logs`, build or deploy logs | Connector: `read`, thing `services/<package>`, part `logs`; or thing `operations/<id>`, part `build logs` or `deploy logs` |
 | `alis environment list` | Connector: `read`, thing `products/<build environment>.<product>`, part `environments` |
-| `alis environment refresh` | `fetch_envs.py <build environment>.<product> <environment>` |
+| `alis environment refresh` | `fetch_envs.py <build environment>.<product> <deployment environment>` |
 | `alis environment set`, `unset` | Connector: `update` or `delete`, thing `products/<...>/environments/<id>`, part `variables` |
-| `alis service new <package>` | Connector: `create`, kind `service`, with the package id in `options.package` and no `in`. Then make its folders by hand (see SKILL.md, "Where things are") |
+| `alis service new <package>` | Connector: `create`, kind `service`, with the package ID in `options.package` and no `in`. Then make its folders by hand (see SKILL.md, "Where things are") |
 | `alis blocks install`, `upgrade`, `uninstall` | Connector: `create`, `update`, `delete` (see `blocks.md`) |
-| `alis blocks merge` | `merge_block.py <block id> <package>` |
+| `alis blocks merge` | `merge_block.py <code block ID> <package>` |
 | `alis blocks create` | `create_block.py` (see `blocks.md`) |
-| `alis blocks publish` | Connector: `publish`, thing `blocks/<block id>`, with the service in `options.package` |
+| `alis blocks publish` | Connector: `publish`, thing `blocks/<code block ID>`, with the service in `options.package` |
 | `alis skills search`, `suggest`, `load` | Connector: `search`, kind `skill`; `read`, thing `skills/<id>` |
 | `alis skills create`, `edit`, `publish`, `share`, `feedback` | Connector: `create`, `update`, `share`, `send` on the skill |
 | `alis artifacts design` | Connector: `read`, thing `artifact-design` |

@@ -1,19 +1,21 @@
-# claude-plugin
+# AlisX
 
-Plugin for Claude Code and Claude Web with an MCP connector, skills and hooks that give the best possible experience with the AlisX Platform in Claude.
+AlisX is the agent-native platform that brings structure to how and where AI work happens. With it, Claude works from your team's skills in the AlisX Skill Store, from your projects, interviews and artifacts in Alis Ideate, and from your build environments in Alis Build, where it defines, builds and deploys your services from where your code is. When you need a person, it writes to AlisX Specialists.
+
+The AlisX plugin for Claude holds the AlisX connector and two skills, `dbd` and `artifacts`, with the scripts for the steps that happen on the computer where your code is.
 
 ## Install
 
-In Claude Code:
+Once AlisX is in Claude's plugin directory, install it from there. In Claude Code you can also add this repo as a marketplace:
 
 ```
 /plugin marketplace add alis-exchange/claude-plugin
-/plugin install alis@alisx
+/plugin install alisx@alisx
 ```
 
-The plugin is named `alis`, as the earlier AlisX plugin for the CLI is. Turn that one off first (`/plugin disable alis@alis`): the two give opposite advice on whether to use the CLI.
+If you have the earlier AlisX plugin for the CLI, turn it off first (`/plugin disable alis@alis`): the two give opposite advice on whether to use the CLI. Before version 2.0.0 this plugin was named `alis` too: if you installed `alis@alisx`, uninstall it and install `alisx@alisx`.
 
-If your Claude account already has the AlisX connector (added in Claude's settings), Claude Code may list the plugin's own entry beside it as needing a sign-in, and tell you it cannot reach AlisX until you sign it in. Sign it in once with `/mcp`: both are the same server.
+If your Claude account already has the AlisX connector at `https://mcp-v2.alisx.com` (added in Claude's settings), Claude Code may list the plugin's own entry beside it as needing a sign-in, and tell you it cannot reach AlisX until you sign it in. Sign it in once with `/mcp`: both are the same server.
 
 ## What is in it
 
@@ -25,7 +27,7 @@ If your Claude account already has the AlisX connector (added in Claude's settin
 | The `artifacts` skill | `skills/artifacts/` | Sharing a page or a file as a link: which way a page reaches the connector, and what the check before sending looks for |
 | One script | `skills/artifacts/scripts/` | `artifact.py`: checks a page as the artifacts sandbox will serve it, and sends a file or a folder from disk |
 
-The skills are few on purpose. The connector describes itself (its instructions, its tools, its `describe` tool), and how to do a piece of work lives in the skill registry, which the connector searches. The plugin's skills hold only what neither can know: the machine's half.
+The skills are few on purpose. The connector describes itself (its instructions, its tools, its `describe` tool), and how to do a piece of work lives in the AlisX Skill Store, which the connector searches. The plugin's skills hold only what neither can know: the machine's half.
 
 There are no hooks yet. Everything here works where no hook runs.
 
@@ -60,17 +62,28 @@ The scripts call the public API in JSON over HTTPS: `POST https://api.alisx.com/
 | --- | --- | --- |
 | `ALISX_PLUGIN_HOME` | `~/.alisx/plugin` | Where the sign-in is kept |
 | `ALISX_API_URL` | `https://api.alisx.com`, or `https://api.alisx.dev` for a Development sign-in | The API's address |
-| `ALISX_GIT_URL` | `https://git.{organisation}.alis.dev/{organisation}`, or `https://git.{organisation}.alisdev.dev/{organisation}` for a Development sign-in | A build environment's git host |
+| `ALISX_GIT_URL` | `https://git.{build_environment}.alis.dev/{build_environment}`, or `https://git.{build_environment}.alisdev.dev/{build_environment}` for a Development sign-in | A build environment's git host |
 | `ALIS_WORKSPACE_ROOT` | `~/alis.build` | Where products are cloned, as for the AlisX CLI |
 
-## What the scripts depend on
+## What it sends, and where
 
-They need these on the platform's side:
+| Where | What goes there | When |
+| --- | --- | --- |
+| `https://mcp-v2.alisx.com` | Claude's calls to the AlisX connector | Whenever Claude uses a connector tool, signed in as you |
+| `https://identity.alisx.com` | The connector's one-time code, traded for a sign-in | Once, when `connect.py` connects the computer |
+| `https://api.alisx.com` (`https://api.alisx.dev` for a Development sign-in) | The scripts' API calls: names, versions, deployment environments, operations | Each script that needs AlisX |
+| `https://git.{build environment}.alis.dev` (`alisdev.dev` for Development) | git clone, pull and push of a product's repos | `git.py` and `merge_block.py`, for that one command |
+| A product's package registries, as AlisX names them | The install commands of Go, npm, pip and Dart, signed in with your token | `install_packages.py` |
+| An upload address the connector gives | The page, file or folder you chose to share | `artifact.py send`, for that one file |
+| The AlisX API | A service's code, Terraform and protos, listed for you first | `create_block.py`, only with `--confirm` after you said yes |
 
-- `alis.os.gateway.v1`: `NeuronsService.GeneratePackageScripts` and `BlocksService.CreateBlock`, beside the methods it already has.
-- `alis.os.mcp.v2`: `connect` making its code for the app "Claude", for the API.
-- `alis.os.iam.v2`: the connector's address among those a client that identifies itself may sign in to.
-- The git host accepting an API token that carries `build:write`.
+Kept on the computer and sent nowhere else:
+
+- the sign-in, in `~/.alisx/plugin/`, readable only by you
+- a deployment environment's variables and service account key, in the clone's `.alis/` folder, which `fetch_envs.py` writes and never prints
+- the package registries' sign-in, which `install_packages.py` adds for those hosts alone to `~/.netrc`, `~/.npmrc` and Dart's `pub-tokens.json`
+
+The plugin sends nothing for analytics.
 
 ## Testing
 
@@ -83,5 +96,4 @@ The tests run each script as its own process against a stand-in for the identity
 ## Not here yet
 
 - **Five languages.** `install_packages.py` sets up Go, Node, Python and Dart. .NET, Swift, Rust, Java and Kotlin are named and left to the AlisX CLI.
-- **Hooks.** None are written: service context at session start, a secret warning and handoff are the candidates.
-- **Running a service locally, previews and workstation handoff** stay with the AlisX CLI.
+- **Previews and workstation handoff** stay with the AlisX CLI.

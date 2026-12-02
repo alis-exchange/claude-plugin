@@ -461,7 +461,7 @@ def check(root: str, entrypoint: str = "index.html") -> Check:
     try:
         return _check(root, entrypoint)
     except OSError as failed:
-        raise Stop("Could not read %s (%s). Give the path of a page, a file or a folder that is on this machine." % (failed.filename or root, failed.strerror or failed))
+        raise Stop("Couldn't read %s (%s). Give the path of a page, a file or a folder that is on this machine." % (failed.filename or root, failed.strerror or failed))
 
 
 def _check(root: str, entrypoint: str) -> Check:
@@ -625,7 +625,7 @@ def put(address: Address, body: bytes) -> tuple:
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as failed:
         reason = address.without(str(getattr(failed, "reason", failed) or type(failed).__name__))
         raise Stop(
-            "Could not reach %s (%s). Nothing was sent. In a cloud session the environment's "
+            "Couldn't reach %s (%s). Nothing was sent. In a cloud session the environment's "
             "allowed domains must include it; otherwise check the network and run this again." % (address.host, reason)
         )
     return status, address.without(raw.decode("utf-8", "replace")).strip()[:500]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Merge a code block's branch into the main branches, and push.
 
-    merge_block.py <block id> <package id> [--branch <branch>]
+    merge_block.py <code block ID> <package ID> [--branch <branch>]
 
 Installing or upgrading a code block (the connector's work) leaves the block's
 files on a branch, block/..., in the product's repo and in the build
@@ -81,7 +81,7 @@ def main_branch(repo: Path) -> str:
     if len(found) == 1:
         return found[0]
     raise alisx.Stop(
-        "Could not tell the main branch of %s: the remote did not name its default "
+        "Couldn't tell the main branch of %s: the remote did not name its default "
         "branch, and %s. Run `git remote set-head origin <branch>` there."
         % (repo, "both origin/main and origin/master exist" if found else "neither origin/main nor origin/master exists")
     )
@@ -116,7 +116,7 @@ def require_lfs(worktree: Path, paths: list) -> None:
     if not alisx.git_ok(worktree, "lfs", "version"):
         raise alisx.Stop(
             "This repo stores %s with Git LFS, but Git LFS is not installed. Install it "
-            "from https://git-lfs.com, run `git lfs install`, then merge the block again." % ", ".join(paths)
+            "from https://git-lfs.com, run `git lfs install`, then merge the code block again." % ", ".join(paths)
         )
 
 
@@ -167,7 +167,7 @@ def commit_plain_lfs_files(worktree: Path, owned: str) -> None:
     git(worktree, *LFS_FILTER, "add", "--renormalize", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=nul(plain))
     git(worktree, "commit", "--no-verify", "-m", "Store %s's Git LFS files as pointers" % owned)
     git(worktree, "checkout", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=nul(plain))
-    alisx.say("Stored %s with Git LFS before merging: an earlier block merge committed them as plain files." % ", ".join(plain))
+    alisx.say("Stored %s with Git LFS before merging: an earlier code block merge committed them as plain files." % ", ".join(plain))
 
 
 def store_lfs_as_pointers(worktree: Path, owned: str) -> int:
@@ -235,7 +235,7 @@ def merge_into(worktree: Path, plan: dict) -> None:
         if owned:
             restored = restore_deletions_outside(worktree, owned)
             if restored:
-                alisx.say("Kept %d file(s) outside %s/ that %s deletes: a block only changes its own folder." % (restored, owned, remote_branch))
+                alisx.say("Kept %d file(s) outside %s/ that %s deletes: a code block only changes its own folder." % (restored, owned, remote_branch))
             stored = store_lfs_as_pointers(worktree, owned)
             if stored:
                 alisx.say("Stored %d file(s) in %s/ with Git LFS, as this repo's .gitattributes asks." % (stored, owned))
@@ -243,7 +243,7 @@ def merge_into(worktree: Path, plan: dict) -> None:
         if unmerged:
             raise refusal or alisx.Stop("Unresolved conflicts in %s." % unmerged.replace("\n", ", "))
         if refusal:
-            alisx.say("Conflicts settled: this repo's files kept outside the block's folder, the block's Git LFS files taken inside it.")
+            alisx.say("Conflicts settled: this repo's files kept outside the code block's folder, its Git LFS files taken inside it.")
         git(worktree, "commit", "--no-verify", "--no-edit")
     except alisx.Stop:
         alisx.git_ok(worktree, "merge", "--abort")
@@ -304,7 +304,7 @@ def push(plan: dict) -> None:
             if not moved:
                 raise alisx.Stop("The merge was prepared, but the push failed. Nothing was pushed for this repo.\n%s" % failed)
             if attempt == ATTEMPTS:
-                raise alisx.Stop("The remote %s kept changing while the block was merged. Run this again.\n%s" % (main, failed))
+                raise alisx.Stop("The remote %s kept changing while the code block was merged. Run this again.\n%s" % (main, failed))
         alisx.say("The remote %s changed meanwhile: merging again on top of it." % main)
         git(worktree, "fetch", "origin", "--prune", remote=True)
         git(worktree, "reset", "--hard", "origin/" + main)
@@ -327,7 +327,7 @@ def sync_checkout(plan: dict) -> None:
         alisx.say("Updated the checkout of %s." % repo)
     else:
         alisx.say(
-            "The remote %s was updated, but the checkout of %s could not be moved up to it: "
+            "The remote %s was updated, but the checkout of %s couldn't be moved up to it: "
             "commit or stash local changes, then `git.py pull` there." % (main, repo)
         )
 
@@ -379,7 +379,7 @@ def branch_from_alisx(block: str, service) -> str:
     branches = sorted({i["gitBranch"] for i in instances})
     if len(branches) > 1:
         raise alisx.Stop(
-            "The block %s is installed more than once in %s. Say which with --branch: %s"
+            "The code block %s is installed more than once in %s. Say which with --branch: %s"
             % (block, service.package, ", ".join(branches))
         )
     return branches[0] if branches else ""
@@ -402,14 +402,14 @@ def branch_from_remotes(repos: list, block: str, package: str) -> str:
         if len(matches) == 1:
             return matches[0]
         if len(matches) > 1:
-            raise alisx.Stop("More than one branch could be this block's. Say which with --branch: %s" % ", ".join(matches))
+            raise alisx.Stop("More than one branch could be this code block's. Say which with --branch: %s" % ", ".join(matches))
     return ""
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Merge a code block's branch into the main branches, and push.")
-    parser.add_argument("block", help="the block's id, for example simpleapi")
-    parser.add_argument("package", help="the service the block was installed in, by package id")
+    parser.add_argument("block", help="the code block's ID, for example simpleapi")
+    parser.add_argument("package", help="the service the code block was installed in, by package ID")
     parser.add_argument("--branch", default="", help="the block's branch, when it cannot be told (block/...)")
     args = parser.parse_args()
 
@@ -430,7 +430,7 @@ def main() -> int:
         branch = branch_from_alisx(args.block, service) or branch_from_remotes(repos, args.block, service.package)
     if not branch:
         raise alisx.Stop(
-            "AlisX names no branch for the block %s in %s, and no block branch on the remotes "
+            "AlisX names no branch for the code block %s in %s, and no code block branch on the remotes "
             "matches. Has the connector's install or upgrade finished? Wait for its operation, "
             "then run this again." % (args.block, service.package)
         )
@@ -438,9 +438,9 @@ def main() -> int:
     alisx.say("Merging %s." % branch)
     merged = merge(repos, branch)
     if merged == 0:
-        alisx.say("Nothing was left to merge: the block's files are on the main branches already.")
+        alisx.say("Nothing was left to merge: the code block's files are on the main branches already.")
     else:
-        alisx.say("Done: the block's files are on the main branch of %d repo(s)." % merged)
+        alisx.say("Done: the code block's files are on the main branch of %d repo(s)." % merged)
     alisx.say("Next: take its packages in if it brought protos (the connector's `define`, then install_packages.py), then `build`.")
     return 0
 
