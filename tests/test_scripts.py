@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fake import SCRIPTS, Machine, Platform, Refused  # noqa: E402
+from fake import SCRIPTS, GitHost, Machine, Platform, Refused  # noqa: E402
 
 SERVICE = "organisations/alis/products/os/neurons/users-v1"
 
@@ -497,6 +497,32 @@ class Git(ScriptTest):
             env=dict(env, ALISX_GIT_URL="https://git.example.test/{organisation}/"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
         )
         self.assertEqual(asked.stdout.strip(), "https://git.example.test/dev7", asked.stderr)
+
+    def test_a_refusal_by_the_git_host_says_who_git_ran_as(self):
+        # The machine keeps the sign-in of whoever connected it, also when the
+        # connector has since been signed in as someone else, and git's own
+        # words ("repository ... not found") name nobody.
+        for status, said in (
+            (404, 'says "not found" for anyone else'),
+            (403, "has no account for the person git ran as"),
+            (401, "did not take the sign-in"),
+        ):
+            host = GitHost(status)
+            self.addCleanup(host.close)
+            self.machine.env["ALISX_GIT_URL"] = host.address + "/{organisation}"
+            code, out, err = self.machine.run("git.py", "clone", "dev7.zz")
+            self.assertEqual(code, 1, "%d: %s%s" % (status, out, err))
+            self.assertIn(said, err, status)
+            self.assertIn("git ran as builder@example.com, the sign-in kept on this machine", err, status)
+            self.assertIn("call the connector's `connect` tool", err, status)
+            self.assertIn("`share` gives it", err, status)
+            self.assertFalse((self.machine.workspace / "dev7" / "define" / ".git").exists())
+
+    def test_a_failure_that_is_no_refusal_is_left_in_gits_words(self):
+        code, out, err = self.machine.run("git.py", "clone", "alis.nope")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("nope.git", err)
+        self.assertNotIn("git ran as", err)
 
     def test_pull_rebase_puts_this_checkouts_commits_on_top(self):
         self.machine.run("git.py", "clone", "alis.os")

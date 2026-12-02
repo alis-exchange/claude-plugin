@@ -59,6 +59,8 @@ It exits with code 3 and a line that starts `Not connected`. Then:
 
 Never repeat the code in an answer, and never write it to a file. One connect lasts: do not call `connect` again unless a script says so.
 
+The machine stays signed in as the person who connected it, also after the connector is signed in as someone else. `connect.py --status` says who that is, and a script the git host refuses ("not found", 403) says who it ran as and whether to connect again.
+
 `Could not reach <host>` is a different failure, and `connect` does not fix it. The machine has no network path to that host. In a cloud session, the environment's allowed domains have to include it; tell the person which host.
 
 ## Rules

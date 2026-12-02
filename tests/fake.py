@@ -97,6 +97,32 @@ class Refused(Exception):
         self.code, self.status = code, status
 
 
+class GitHost:
+    """A git host that refuses every request the way AlisX's does: 404 for a
+    repo the person may not read, 403 for a person it has no account for, 401
+    for a sign-in it does not take."""
+
+    def __init__(self, status: int):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(status)
+                if status == 401:
+                    self.send_header("WWW-Authenticate", 'Basic realm="Alis Build"')
+                self.send_header("content-length", "0")
+                self.end_headers()
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.address = "http://127.0.0.1:%d" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
 class Machine:
     """A temporary home, workspace and git remotes for the scripts to work in."""
 

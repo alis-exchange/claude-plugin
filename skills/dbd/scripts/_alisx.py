@@ -443,9 +443,47 @@ def git_environment(remote: bool) -> dict:
 
 
 class GitFailed(Stop):
-    def __init__(self, args, output: str):
-        super().__init__("git %s failed:\n%s" % (" ".join(args), output.strip()))
+    def __init__(self, args, output: str, means: str = ""):
+        super().__init__("git %s failed:\n%s%s" % (" ".join(args), output.strip(), "\n" + means if means else ""))
         self.output = output
+
+
+def signed_in_as() -> str:
+    """Who this machine is signed in as, as its token names them. '' when it does not say."""
+    try:
+        return str(claims(access_token()).get("email") or "")
+    except Stop:
+        return ""
+
+
+def git_refusal(output: str) -> str:
+    """What the git host's refusal of a signed-in command means, and what to do.
+
+    The host answers "not found" for a repo the person may not read, as it does
+    for one that is not there, and 403 for a person it has no account for.
+    Either way the first question is who git ran as: this machine keeps the
+    sign-in of whoever connected it, also when the connector has since been
+    signed in as someone else, and git's own words name nobody.
+    """
+    said = output.lower()
+    if "repository" in said and "not found" in said:
+        what = ("The git host shows a repo only to a person with a role on it, and says "
+                "\"not found\" for anyone else as it does for a repo that is not there.")
+    elif "returned error: 403" in said:
+        what = "The git host has no account for the person git ran as: they have no role in this build environment."
+    elif "authentication failed" in said:
+        what = "The git host did not take the sign-in git was handed."
+    else:
+        return ""
+    who = signed_in_as() or "the person this machine was connected as (connect.py --status says who)"
+    return (
+        "%s git ran as %s, the sign-in kept on this machine. If the connector is signed in as "
+        "someone else, this machine still is not: call the connector's `connect` tool, run the "
+        "command its answer gives, then run this again. If that is the right person, they need "
+        "the builder or admin role on the build environment (for its definitions) and on the "
+        "product (for its code): the connector's `read` with part `access` shows who has one, "
+        "and `share` gives it." % (what, who)
+    )
 
 
 def git_bytes(directory, *args, remote: bool = False, stdin: str | None = None, stdout_only: bool = True) -> bytes:
@@ -462,7 +500,8 @@ def git_bytes(directory, *args, remote: bool = False, stdin: str | None = None, 
     except FileNotFoundError:
         raise Stop("git is not installed on this machine. Install git and run this again.")
     if done.returncode != 0:
-        raise GitFailed(args, ((done.stderr if stdout_only else done.stdout) or b"").decode("utf-8", "replace"))
+        output = ((done.stderr if stdout_only else done.stdout) or b"").decode("utf-8", "replace")
+        raise GitFailed(args, output, git_refusal(output) if remote else "")
     return done.stdout
 
 
