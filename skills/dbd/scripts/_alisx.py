@@ -1,8 +1,10 @@
 """Shared code of the AlisX plugin's scripts. Standard library only.
 
 Every script signs in the same way. connect.py keeps a sign-in on this
-machine, and each call here trades it for a short-lived token for the AlisX
-API (api.alisx.com). That token is also the password git is given.
+machine, which the person allowed in their browser (a device sign-in at
+AlisX's identity service), and each call here trades it for a short-lived
+token for the AlisX API (api.alisx.com). That token is also the password git
+is given.
 """
 from __future__ import annotations
 
@@ -24,7 +26,22 @@ RESOURCE = "https://api.alisx.com"
 # What the scripts ask a token for: build work, and nothing else the sign-in
 # could carry.
 SCOPE = "build:read build:write"
-DEFAULT_IDENTITY = "https://identity.alisx.com"
+# AlisX's identity service, in each environment, and the app "Claude" there:
+# the client the scripts sign in as. A client id names the app and is not a
+# secret, and the scripts hold no secret.
+IDENTITY = "https://identity.alisx.com"
+DEVELOPMENT_IDENTITY = "https://identity.alisx.dev"
+CLIENT_IDS = {
+    IDENTITY: "0f29254c-954f-4c26-bc7c-58c1f1dce654",
+    DEVELOPMENT_IDENTITY: "f71cc463-31a4-4cac-9285-6216ca873623",
+}
+# The grant of a device sign-in (RFC 8628): the machine asks for a code, the
+# person allows it in a browser, and the machine asks for the sign-in.
+DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+# How long one run of connect.py waits for the person to allow the sign-in:
+# short of the two minutes a command is commonly given, and it is run again
+# to wait on.
+CONNECT_WAIT = int(os.environ.get("ALISX_CONNECT_WAIT") or 90)
 API_PACKAGE = "alis.os.gateway.v1"
 TIMEOUT = 120
 # How many a list is asked for at once. The services refuse a page of 100 or
@@ -36,8 +53,8 @@ EXIT_USAGE = 2
 EXIT_NOT_CONNECTED = 3
 
 NOT_CONNECTED = (
-    "Not connected: this machine has no AlisX sign-in. Call the AlisX connector's "
-    "`connect` tool, run the command its answer gives (connect.py <code> ...), "
+    "Not connected: this machine has no AlisX sign-in. Run connect.py, give the "
+    "person the link it prints, run connect.py again once they have allowed it, "
     "then run this again."
 )
 
@@ -113,6 +130,10 @@ def _token_path() -> Path:
     return home() / "token.json"
 
 
+def _pending_path() -> Path:
+    return home() / "pending.json"
+
+
 def load_sign_in() -> dict:
     try:
         sign_in = json.loads(_sign_in_path().read_text(encoding="utf-8"))
@@ -123,26 +144,54 @@ def load_sign_in() -> dict:
     return sign_in
 
 
-def save_sign_in(sign_in: dict) -> None:
+def _keep(path: Path, kept: dict) -> None:
+    """Keep something of the sign-in's in the plugin's folder, the person's alone."""
     directory = home()
     directory.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(directory, 0o700)
     except OSError:
         pass
-    write_private(_sign_in_path(), json.dumps(sign_in, indent=2) + "\n")
+    write_private(path, json.dumps(kept, indent=2) + "\n")
 
 
-def forget_sign_in() -> bool:
-    """Remove the sign-in from this machine. True when there was one."""
+def save_sign_in(sign_in: dict) -> None:
+    _keep(_sign_in_path(), sign_in)
+
+
+def _forget(*paths: Path) -> bool:
     removed = False
-    for path in (_sign_in_path(), _token_path()):
+    for path in paths:
         try:
             path.unlink()
             removed = True
         except OSError:
             pass
     return removed
+
+
+def forget_sign_in() -> bool:
+    """Remove the sign-in from this machine, and one that was still being
+    waited for. True when there was either."""
+    return _forget(_sign_in_path(), _token_path(), _pending_path())
+
+
+def forget_pending() -> bool:
+    return _forget(_pending_path())
+
+
+def pending_sign_in() -> dict | None:
+    """The sign-in connect.py started and the person has yet to allow. None
+    when there is none, or when its code has lapsed (it is then removed)."""
+    try:
+        pending = json.loads(_pending_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    whole = isinstance(pending, dict) and all(pending.get(key) for key in ("identity", "client_id", "device_code", "link"))
+    if not whole or float(pending.get("expires_at") or 0) <= time.time():
+        forget_pending()
+        return None
+    return pending
 
 
 def development(identity: str) -> bool:
@@ -210,49 +259,96 @@ def _token_refusal(answer: dict) -> Stop:
     if error in ("invalid_target", "invalid_scope"):
         return Stop(
             "AlisX would not give this sign-in a token for its API (%s). The sign-in "
-            "the connector handed out does not carry build access; tell the person." % said
+            "does not carry build access; tell the person." % said
         )
     if error in ("invalid_grant", "invalid_client"):
         return NotConnected(
-            "This machine's AlisX sign-in is no longer good (%s). Call the AlisX "
-            "connector's `connect` tool again and run the command its answer gives." % said
+            "This machine's AlisX sign-in is no longer good (%s). Run connect.py "
+            "again and have the person allow the link it prints." % said
         )
     return Stop("AlisX's identity service refused the sign-in (%s)." % said)
 
 
-def redeem(identity: str, client_id: str, code: str) -> dict:
-    """Trade the connector's one-time code for a sign-in, and keep it."""
+def start_sign_in(identity: str, client_id: str) -> dict:
+    """Start a device sign-in: ask the identity service for a code, and keep
+    what is asked with later where only the person can read it. The answer
+    holds the link the person allows the sign-in at, and the code it shows."""
     identity = identity.rstrip("/")
-    status, answer = post_json(
-        identity + "/token",
-        {
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": "offline",
-            "client_id": client_id,
-            "resource": RESOURCE,
-        },
-    )
-    if status != 200 or not answer.get("refresh_token"):
-        if answer.get("error") == "invalid_grant":
+    status, answer = post_json(identity + "/device_authorization", {"client_id": client_id})
+    link = answer.get("verification_uri_complete") or answer.get("verification_uri")
+    if status != 200 or not answer.get("device_code") or not answer.get("user_code") or not link:
+        error = answer.get("error", "")
+        said = answer.get("error_description") or answer.get("message") or error or "no reason given"
+        if error in ("unauthorized_client", "invalid_client"):
             raise Stop(
-                "AlisX did not take the code (%s). A code is good once and for ten "
-                "minutes: call the connector's `connect` tool for a new one."
-                % (answer.get("error_description") or "invalid_grant")
+                "AlisX's identity service (%s) does not let the plugin's scripts sign in "
+                "this way (%s). Nothing was started. It is AlisX's to put right, not the "
+                "person's: tell them." % (urllib.parse.urlparse(identity).hostname or identity, said)
             )
-        raise _token_refusal(answer)
-    sign_in = {
+        raise Stop("AlisX's identity service couldn't start a sign-in (%s). Nothing was started; run this again in a moment." % said)
+    pending = {
         "identity": identity,
         "client_id": client_id,
-        "api": api_address(identity),
-        "refresh_token": answer["refresh_token"],
+        "device_code": answer["device_code"],
+        "user_code": answer["user_code"],
+        "link": link,
+        "interval": int(answer.get("interval") or 5),
+        "expires_at": time.time() + int(answer.get("expires_in") or 600),
     }
-    save_sign_in(sign_in)
-    try:
-        _token_path().unlink()
-    except OSError:
-        pass
-    return sign_in
+    _keep(_pending_path(), pending)
+    return pending
+
+
+def finish_sign_in(pending: dict, wait: int | None = None) -> dict | None:
+    """Ask for the sign-in the person allowed, for up to `wait` seconds, and
+    keep it. None when they have not allowed it yet: what was started stays,
+    to be asked for again."""
+    deadline = time.time() + (CONNECT_WAIT if wait is None else wait)
+    every = max(int(pending.get("interval") or 5), 1)
+    while True:
+        unreached = None
+        try:
+            status, answer = post_json(
+                pending["identity"] + "/token",
+                {"grant_type": DEVICE_GRANT, "device_code": pending["device_code"], "client_id": pending["client_id"]},
+            )
+        except Stop as failed:
+            # A service that could not be reached has said nothing of the
+            # sign-in: the person may allow it a moment later.
+            status, answer, unreached = 0, {}, failed
+        if status == 200 and answer.get("refresh_token"):
+            sign_in = {
+                "identity": pending["identity"],
+                "client_id": pending["client_id"],
+                "api": api_address(pending["identity"]),
+                "refresh_token": answer["refresh_token"],
+            }
+            save_sign_in(sign_in)
+            _forget(_pending_path(), _token_path())
+            return sign_in
+        error = answer.get("error", "")
+        if error == "access_denied":
+            forget_pending()
+            raise Stop(
+                "The sign-in was declined on AlisX's page, so this machine was not connected "
+                "and nothing was kept. Run connect.py again only if the person asks."
+            )
+        if error in ("expired_token", "invalid_grant") or float(pending.get("expires_at") or 0) <= time.time():
+            forget_pending()
+            raise Stop(
+                "The link lapsed before the sign-in was allowed, so this machine was not "
+                "connected. Run connect.py again for a new link."
+            )
+        if error == "slow_down":
+            every += 5
+        elif error != "authorization_pending" and unreached is None and status < 500:
+            forget_pending()
+            raise _token_refusal(answer)
+        if time.time() + every > deadline:
+            if unreached is not None:
+                raise unreached
+            return None
+        time.sleep(every)
 
 
 def access_token(fresh: bool = False, need: int = 120) -> str:
@@ -330,8 +426,8 @@ def api(service: str, method: str, body: dict | None = None) -> dict:
     said = answer.get("message") or "no reason given"
     if word == "unauthenticated":
         raise NotConnected(
-            "The AlisX API did not take this machine's sign-in (%s). Call the AlisX "
-            "connector's `connect` tool again and run the command its answer gives." % said
+            "The AlisX API did not take this machine's sign-in (%s). Run connect.py "
+            "again and have the person allow the link it prints." % said
         )
     if word == "permission_denied":
         raise ApiError(word, refused(service, method, said) + ". The person signed in may not do this.")
@@ -483,8 +579,8 @@ def git_refusal(output: str) -> str:
     The host answers "not found" for a repo the person may not read, as it does
     for one that is not there, and 403 for a person it has no account for.
     Either way the first question is who git ran as: this machine keeps the
-    sign-in of whoever connected it, also when the connector has since been
-    signed in as someone else, and git's own words name nobody.
+    sign-in of whoever connected it, whoever is working on it since, and git's
+    own words name nobody.
     """
     said = output.lower()
     if "repository" in said and "not found" in said:
@@ -498,9 +594,9 @@ def git_refusal(output: str) -> str:
         return ""
     who = signed_in_as() or "the person this machine was connected as (connect.py --status says who)"
     return (
-        "%s git ran as %s, the sign-in kept on this machine. If the connector is signed in as "
-        "someone else, this machine still is not: call the connector's `connect` tool, run the "
-        "command its answer gives, then run this again. If that is the right person, they need "
+        "%s git ran as %s, the sign-in kept on this machine. If that is not who is working "
+        "here now, run connect.py, have the right person allow the link it prints, run it again, "
+        "then run this again. If that is the right person, they need "
         "the builder or admin role on the build environment (for its definitions) and on the "
         "product (for its code): the connector's `read` with part `access` shows who has one, "
         "and `share` gives it." % (what, who)

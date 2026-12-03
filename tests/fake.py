@@ -18,6 +18,9 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "skills" / "dbd" / "scripts"
 PREFIX = "/alis.os.gateway.v1."
+DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+# The code the identity service's page shows the person. Not a secret.
+USER_CODE = "BCDF-GHJK"
 
 
 def token(email: str = "builder@example.com", seconds: int = 600) -> str:
@@ -31,7 +34,16 @@ class Platform:
     """The fake identity service and API, on one local port."""
 
     def __init__(self):
-        self.codes = {"good-code": "refresh-1"}
+        # Device sign-ins, by device code: "pending" until the person allows
+        # ("approved") or declines ("denied") one, or it lapses ("expired").
+        self.devices = {}
+        self.device_requests = []
+        self.device_sign_in = True
+        # How long the identity service says to leave between asks, in seconds.
+        self.interval = 5
+        # When set, the person allows a sign-in right after it was asked for
+        # this many times: a run that has to wait and ask again.
+        self.allows_after = None
         self.refresh_tokens = {"refresh-1"}
         self.token_requests = []
         self.calls = []
@@ -52,13 +64,32 @@ class Platform:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+                if self.path == "/device_authorization":
+                    platform.device_requests.append(body)
+                    if not platform.device_sign_in:
+                        return self.answer(400, {"error": "unauthorized_client", "error_description": "this app is not allowed to use device sign-in"})
+                    device = "device-%d" % (len(platform.devices) + 1)
+                    platform.devices[device] = "pending"
+                    return self.answer(200, {
+                        "device_code": device, "user_code": USER_CODE,
+                        "verification_uri": platform.address + "/device",
+                        "verification_uri_complete": platform.address + "/device?user_code=" + USER_CODE,
+                        "expires_in": 600, "interval": platform.interval,
+                    })
                 if self.path == "/token":
                     platform.token_requests.append(body)
-                    if body.get("grant_type") == "authorization_code":
-                        refresh = platform.codes.pop(body.get("code"), None)
-                        if not refresh or body.get("redirect_uri") != "offline":
-                            return self.answer(400, {"error": "invalid_grant", "error_description": "auth code not found"})
-                        return self.answer(200, {"access_token": token(), "refresh_token": refresh})
+                    if body.get("grant_type") == DEVICE_GRANT:
+                        state = platform.devices.get(body.get("device_code"))
+                        if state == "approved":
+                            # A device code is good once.
+                            del platform.devices[body["device_code"]]
+                            return self.answer(200, {"access_token": token(), "refresh_token": "refresh-1"})
+                        if state == "pending" and platform.allows_after is not None:
+                            platform.allows_after -= 1
+                            if platform.allows_after <= 0:
+                                platform.devices[body["device_code"]] = "approved"
+                        error = {"pending": "authorization_pending", "denied": "access_denied", "expired": "expired_token"}.get(state, "invalid_grant")
+                        return self.answer(400, {"error": error, "error_description": "the sign-in is %s" % (state or "not known")})
                     if body.get("refresh_token") in platform.refresh_tokens:
                         return self.answer(200, {"access_token": token()})
                     return self.answer(400, {"error": "invalid_grant", "error_description": "refresh token not found"})
@@ -82,6 +113,13 @@ class Platform:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.address = "http://127.0.0.1:%d" % self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def decide(self, state: str) -> None:
+        """What became of the sign-ins waiting: "approved" when the person
+        allowed them on the identity service's page, "denied", or "expired"."""
+        for device, was in self.devices.items():
+            if was == "pending":
+                self.devices[device] = state
 
     def called(self, name: str) -> list:
         return [body for called, body in self.calls if called == name]
@@ -142,6 +180,8 @@ class Machine:
             "XDG_CONFIG_HOME": str(self.home / ".config"),
             "ALISX_PLUGIN_HOME": str(self.home / ".alisx" / "plugin"),
             "ALISX_API_URL": platform.address,
+            # One ask a run, with no waiting between asks.
+            "ALISX_CONNECT_WAIT": "0",
             "ALIS_WORKSPACE_ROOT": str(self.workspace),
             "ALISX_GIT_URL": str(self.remotes) + "/{organisation}",
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -160,8 +200,17 @@ class Machine:
         )
         return done.returncode, done.stdout, done.stderr
 
+    def start_connecting(self):
+        """The first run of connect.py: it starts a sign-in and prints the link."""
+        return self.run("connect.py", "--client-id", "the-claude-app", "--identity", self.platform.address)
+
     def connect(self) -> None:
-        code, out, err = self.run("connect.py", "good-code", "--client-id", "the-claude-app", "--identity", self.platform.address)
+        """Connect as it goes for real: a run that prints the link, the person
+        allowing it on the identity service's page, and a run that keeps the sign-in."""
+        code, out, err = self.start_connecting()
+        assert code == 0, out + err
+        self.platform.decide("approved")
+        code, out, err = self.run("connect.py")
         assert code == 0, out + err
 
     def git(self, folder, *args) -> str:

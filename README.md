@@ -37,7 +37,7 @@ Python 3 and git, standard library only: nothing to install.
 
 | Script | What it does |
 | --- | --- |
-| `connect.py` | Trades the connector's one-time code for a sign-in kept on the machine |
+| `connect.py` | Connects the machine: prints a link you allow in your browser, then keeps the sign-in you allowed |
 | `git.py` | `clone`, `pull` (`--rebase` too) and `push` a product's repos, signed in for that one command |
 | `install_packages.py` | Signs the machine in to a product's package registries and runs the install commands AlisX generates (`--after <operation>`: waits for a define first; `--auth-only`: the sign-in alone) |
 | `fetch_envs.py` | Writes a deployment environment's variables to `.alis/.env` in the product's clone |
@@ -51,16 +51,20 @@ Python 3 and git, standard library only: nothing to install.
 
 ## How sign-in works
 
-1. Claude signs in to the connector by identifying itself (a Client ID Metadata Document). The plugin holds the connector's address and nothing else: no client id, no secret.
-2. A script that needs the platform says the machine is not connected. Claude calls the connector's `connect` tool, and the answer is a one-time code in the command to run.
-3. `connect.py` trades the code at the identity service for a sign-in, kept in `~/.alisx/plugin/` where only the person can read it. No client secret is involved.
-4. Each script renews a short-lived token from that sign-in. The token is for the AlisX API (`api.alisx.com`) and for build work alone (`build:read build:write`). It is also the password git is given, for the one command that needs it.
+The connector and the scripts sign in apart, and neither hands the other a credential.
+
+1. Claude signs in to the connector by identifying itself (a Client ID Metadata Document). For the connector the plugin holds its address and nothing else.
+2. A script that needs the platform says the machine is not connected. Claude runs `connect.py`, which asks AlisX's identity service to start a sign-in (a device sign-in, RFC 8628) and prints a link and a short code.
+3. You open the link in your browser, signed in to AlisX as yourself, check that the page shows the same code, and allow it. Nothing is connected until you do, and Claude is told never to allow it for you.
+4. `connect.py`, run again, collects the sign-in and keeps it in `~/.alisx/plugin/`, where only you can read it. The scripts sign in as the app "Claude" by its client id, which is not a secret; no client secret is involved. The sign-in is listed on the identity service's Devices page (`https://identity.alisx.com/devices`), where you can end it.
+5. Each script renews a short-lived token from that sign-in. The token is for the AlisX API (`api.alisx.com`) and for build work alone (`build:read build:write`). It is also the password git is given, for the one command that needs it.
 
 The scripts call the public API in JSON over HTTPS: `POST https://api.alisx.com/alis.os.gateway.v1.<Service>/<Method>`.
 
 | Setting | Default | What it changes |
 | --- | --- | --- |
 | `ALISX_PLUGIN_HOME` | `~/.alisx/plugin` | Where the sign-in is kept |
+| `ALISX_CONNECT_WAIT` | `90` | How many seconds one run of `connect.py` waits for you to allow the sign-in |
 | `ALISX_API_URL` | `https://api.alisx.com`, or `https://api.alisx.dev` for a Development sign-in | The API's address |
 | `ALISX_GIT_URL` | `https://git.{build_environment}.alis.dev/{build_environment}`, or `https://git.{build_environment}.alisdev.dev/{build_environment}` for a Development sign-in | A build environment's git host |
 | `ALIS_WORKSPACE_ROOT` | `~/alis.build` | Where products are cloned, as for the AlisX CLI |
@@ -70,7 +74,7 @@ The scripts call the public API in JSON over HTTPS: `POST https://api.alisx.com/
 | Where | What goes there | When |
 | --- | --- | --- |
 | `https://mcp-v2.alisx.com` | Claude's calls to the AlisX connector | Whenever Claude uses a connector tool, signed in as you |
-| `https://identity.alisx.com` | The connector's one-time code, traded for a sign-in | Once, when `connect.py` connects the computer |
+| `https://identity.alisx.com` (`https://identity.alisx.dev` for a Development sign-in) | The request that starts a sign-in, then the requests that collect it once you allowed it; afterwards each renewal of the scripts' short-lived token | When `connect.py` connects the computer, and when a script's token has run out |
 | `https://api.alisx.com` (`https://api.alisx.dev` for a Development sign-in) | The scripts' API calls: names, versions, deployment environments, operations | Each script that needs AlisX |
 | `https://git.{build environment}.alis.dev` (`alisdev.dev` for Development) | git clone, pull and push of a product's repos | `git.py` and `merge_block.py`, for that one command |
 | A product's package registries, as AlisX names them | The install commands of Go, npm, pip and Dart, signed in with your token | `install_packages.py` |

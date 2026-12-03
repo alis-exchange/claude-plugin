@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -39,50 +40,171 @@ class ScriptTest(unittest.TestCase):
 
 
 class Connecting(ScriptTest):
+    def setUp(self):
+        super().setUp()
+        self.kept = self.machine.home / ".alisx" / "plugin"
+
     def test_a_script_says_it_is_not_connected(self):
         for script, args in (("connect.py", ["--status"]), ("fetch_envs.py", ["alis.os", "Development"]), ("git.py", ["clone", "alis.os"])):
             code, out, err = self.machine.run(script, *args)
             self.assertEqual(code, 3, script)
             self.assertIn("Not connected", err)
-            self.assertIn("`connect` tool", err)
+            self.assertIn("Run connect.py", err)
+            # Connecting is the script's own work, and nobody else's to hand out.
+            self.assertNotIn("`connect` tool", err)
+            self.assertNotIn("connector", err)
 
-    def test_the_code_becomes_a_sign_in_kept_private(self):
-        code, out, err = self.machine.run("connect.py", "good-code", "--client-id", "the-claude-app", "--identity", self.platform.address)
+    def test_the_first_run_prints_a_link_for_the_person_and_keeps_the_rest_private(self):
+        code, out, err = self.machine.start_connecting()
+        self.assertEqual(code, 0, err)
+        self.assertIn(self.platform.address + "/device?user_code=BCDF-GHJK", out)
+        self.assertIn("The page shows the code BCDF-GHJK", out)
+        self.assertIn("good for 10 minutes", out)
+        self.assertIn("run connect.py again", out)
+        # It asks as the app, with no secret and no code from anyone.
+        self.assertEqual(self.platform.device_requests, [{"client_id": "the-claude-app"}])
+        self.assertEqual(self.platform.token_requests, [])
+        # What the sign-in is asked for with stays on the machine, the person's alone.
+        self.assertNotIn("device-1", out + err)
+        self.private(self.kept / "pending.json")
+        self.assertEqual(json.loads((self.kept / "pending.json").read_text())["device_code"], "device-1")
+        self.assertFalse((self.kept / "sign-in.json").exists())
+
+    def test_the_run_after_the_person_allowed_it_keeps_a_sign_in_private(self):
+        self.machine.start_connecting()
+        self.platform.decide("approved")
+        code, out, err = self.machine.run("connect.py")
         self.assertEqual(code, 0, err)
         self.assertIn("Connected as builder@example.com", out)
+        self.assertIn(self.platform.address + "/devices", out)
         asked = self.platform.token_requests[0]
-        self.assertEqual(asked["grant_type"], "authorization_code")
-        self.assertEqual(asked["redirect_uri"], "offline")
-        self.assertEqual(asked["client_id"], "the-claude-app")
-        self.assertEqual(asked["resource"], "https://api.alisx.com")
-        self.assertNotIn("client_secret", asked)
-        kept = self.machine.home / ".alisx" / "plugin" / "sign-in.json"
-        self.private(kept)
-        self.assertEqual(json.loads(kept.read_text())["refresh_token"], "refresh-1")
+        self.assertEqual(asked, {"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": "device-1", "client_id": "the-claude-app"})
+        self.private(self.kept / "sign-in.json")
+        self.assertEqual(json.loads((self.kept / "sign-in.json").read_text())["refresh_token"], "refresh-1")
+        self.assertFalse((self.kept / "pending.json").exists())
         # Each token the scripts ask for is for the API and for build work alone.
         renewed = [r for r in self.platform.token_requests if r["grant_type"] == "refresh_token"][0]
         self.assertEqual((renewed["resource"], renewed["scope"], renewed["client_id"]), ("https://api.alisx.com", "build:read build:write", "the-claude-app"))
-        self.assertNotIn("good-code", out + err)
+        self.assertNotIn("device-1", out + err)
+        self.assertNotIn("refresh-1", out + err)
+        # Only one sign-in was ever started.
+        self.assertEqual(len(self.platform.device_requests), 1)
 
-    def test_a_used_code_is_refused_in_words(self):
-        code, out, err = self.machine.run("connect.py", "old-code", "--client-id", "the-claude-app", "--identity", self.platform.address)
-        self.assertEqual(code, 1)
-        self.assertIn("good once and for ten minutes", err)
-        self.assertFalse((self.machine.home / ".alisx" / "plugin" / "sign-in.json").exists())
+    def test_a_sign_in_not_allowed_yet_is_waited_for_by_running_again(self):
+        self.machine.start_connecting()
+        for _ in range(2):
+            code, out, err = self.machine.run("connect.py")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("Not connected yet", err)
+            self.assertIn(self.platform.address + "/device?user_code=BCDF-GHJK", err)
+            self.assertIn("Run connect.py again", err)
+            self.assertNotIn("device-1", out + err)
+        self.assertTrue((self.kept / "pending.json").exists())
+        self.assertFalse((self.kept / "sign-in.json").exists())
+        self.assertEqual(len(self.platform.device_requests), 1)
+        self.platform.decide("approved")
+        code, out, err = self.machine.run("connect.py")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Connected as builder@example.com", out)
+
+    def test_a_run_waits_for_the_person_and_asks_no_faster_than_it_was_told(self):
+        self.platform.interval = 1
+        self.machine.env["ALISX_CONNECT_WAIT"] = "20"
+        self.platform.allows_after = 1
+        self.machine.start_connecting()
+        began = time.time()
+        code, out, err = self.machine.run("connect.py")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Connected as builder@example.com", out)
+        asks = [r for r in self.platform.token_requests if r["grant_type"].endswith("device_code")]
+        self.assertEqual(len(asks), 2)
+        self.assertGreaterEqual(time.time() - began, 1)
+
+    def test_a_sign_in_the_person_declined_is_said_and_dropped(self):
+        self.machine.start_connecting()
+        self.platform.decide("denied")
+        code, out, err = self.machine.run("connect.py")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("declined", err)
+        self.assertFalse((self.kept / "pending.json").exists())
+        self.assertFalse((self.kept / "sign-in.json").exists())
+
+    def test_a_link_that_lapsed_is_said_and_the_next_run_starts_anew(self):
+        self.machine.start_connecting()
+        self.platform.decide("expired")
+        code, out, err = self.machine.run("connect.py")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("lapsed", err)
+        self.assertIn("Run connect.py again for a new link", err)
+        self.assertFalse((self.kept / "pending.json").exists())
+        code, out, err = self.machine.start_connecting()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.platform.device_requests), 2)
+
+    def test_a_link_past_its_time_on_this_machine_is_not_asked_for(self):
+        self.machine.start_connecting()
+        pending = json.loads((self.kept / "pending.json").read_text())
+        pending["expires_at"] = 1
+        (self.kept / "pending.json").write_text(json.dumps(pending))
+        code, out, err = self.machine.run("connect.py", "--client-id", "the-claude-app", "--identity", self.platform.address)
+        self.assertEqual(code, 0, err)
+        self.assertIn("/device?user_code=", out)
+        self.assertEqual(len(self.platform.device_requests), 2)
+        self.assertEqual(self.platform.token_requests, [])
+
+    def test_an_app_that_may_not_sign_in_this_way_is_alisxs_to_put_right(self):
+        self.platform.device_sign_in = False
+        code, out, err = self.machine.start_connecting()
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("does not let the plugin's scripts sign in this way", err)
+        self.assertIn("AlisX's to put right", err)
+        self.assertFalse((self.kept / "pending.json").exists())
+
+    def test_a_run_that_names_another_identity_service_starts_its_own_sign_in(self):
+        self.machine.start_connecting()
+        other = Platform()
+        self.addCleanup(other.close)
+        code, out, err = self.machine.run("connect.py", "--client-id", "the-claude-app", "--identity", other.address)
+        self.assertEqual(code, 0, err)
+        self.assertIn(other.address + "/device?user_code=", out)
+        self.assertEqual(json.loads((self.kept / "pending.json").read_text())["identity"], other.address)
+
+    def test_an_identity_service_that_is_not_alisxs_needs_its_client_named(self):
+        code, out, err = self.machine.run("connect.py", "--identity", self.platform.address)
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("--client-id", err)
+        self.assertEqual(self.platform.device_requests, [])
+
+    def test_each_environment_has_its_identity_service_and_its_app(self):
+        asked = subprocess.run(
+            [sys.executable, "-c", "import sys; sys.path.insert(0, %r); import _alisx, json\nprint(json.dumps(_alisx.CLIENT_IDS))" % str(SCRIPTS)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        )
+        ids = json.loads(asked.stdout)
+        self.assertEqual(sorted(ids), ["https://identity.alisx.com", "https://identity.alisx.dev"], asked.stderr)
+        self.assertEqual(len(set(ids.values())), 2)
 
     def test_a_sign_in_that_ended_says_to_connect_again(self):
         self.machine.connect()
         self.platform.refresh_tokens.clear()
-        (self.machine.home / ".alisx" / "plugin" / "token.json").unlink()
+        (self.kept / "token.json").unlink()
         code, out, err = self.machine.run("connect.py", "--status")
         self.assertEqual(code, 3)
         self.assertIn("no longer good", err)
+        self.assertIn("Run connect.py again", err)
 
     def test_disconnect_removes_the_sign_in(self):
         self.machine.connect()
         code, out, err = self.machine.run("connect.py", "--disconnect")
         self.assertEqual(code, 0)
-        self.assertFalse((self.machine.home / ".alisx" / "plugin" / "sign-in.json").exists())
+        self.assertFalse((self.kept / "sign-in.json").exists())
+
+    def test_disconnect_removes_a_sign_in_still_waited_for(self):
+        self.machine.start_connecting()
+        code, out, err = self.machine.run("connect.py", "--disconnect")
+        self.assertEqual(code, 0)
+        self.assertIn("Disconnected", out)
+        self.assertFalse((self.kept / "pending.json").exists())
 
 
 class FetchingEnvs(ScriptTest):
@@ -499,9 +621,9 @@ class Git(ScriptTest):
         self.assertEqual(asked.stdout.strip(), "https://git.example.test/dev7", asked.stderr)
 
     def test_a_refusal_by_the_git_host_says_who_git_ran_as(self):
-        # The machine keeps the sign-in of whoever connected it, also when the
-        # connector has since been signed in as someone else, and git's own
-        # words ("repository ... not found") name nobody.
+        # The machine keeps the sign-in of whoever connected it, whoever is
+        # working on it since, and git's own words ("repository ... not
+        # found") name nobody.
         for status, said in (
             (404, 'says "not found" for anyone else'),
             (403, "has no account for the person git ran as"),
@@ -514,7 +636,7 @@ class Git(ScriptTest):
             self.assertEqual(code, 1, "%d: %s%s" % (status, out, err))
             self.assertIn(said, err, status)
             self.assertIn("git ran as builder@example.com, the sign-in kept on this machine", err, status)
-            self.assertIn("call the connector's `connect` tool", err, status)
+            self.assertIn("run connect.py, have the right person allow the link it prints", err, status)
             self.assertIn("`share` gives it", err, status)
             self.assertFalse((self.machine.workspace / "dev7" / "define" / ".git").exists())
 

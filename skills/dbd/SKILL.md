@@ -19,7 +19,7 @@ They are in `scripts/`, beside this file. Run one as `python3 <this skill's fold
 | `fetch_envs.py <build environment>.<product> <deployment environment>` | Writes a deployment environment's variables to `.alis/.env` in the product's clone |
 | `run.py <package ID> <deployment environment> [-- <command>]` | Runs the service here against a deployment environment: its variables, its key and the package registries, then `go run .`, `npm start` or the command given |
 | `create_block.py`, `merge_block.py` | Code blocks: see `references/blocks.md` |
-| `connect.py <code> ...` | Connects this machine, with the code the connector hands out |
+| `connect.py` | Connects this machine: prints a link for the person to allow in their browser, and, run again, keeps the sign-in they allowed |
 
 ## Where things are
 
@@ -53,15 +53,16 @@ A change that touches no proto starts at step 6. To take a newer definition that
 
 It exits with code 3 and a line that starts `Not connected`. Then:
 
-1. Call the connector's `connect` tool. It hands out a sign-in as the person, so call it only because a script said so, for work the person asked for.
-2. Run the command its answer prints, whole and at once: `connect.py <code> --client-id ... --identity ...`. The code works once, for ten minutes.
-3. Run the script that stopped again.
+1. Run `connect.py`. It starts a sign-in and prints a link and a short code.
+2. Give the person the link and the code in your answer, and ask them to open it, signed in to AlisX as themselves, and allow the sign-in. The page shows the same code. The link is good for ten minutes.
+3. Run `connect.py` again. It waits up to a minute and a half for them. While it says `Not connected yet`, run it again; when it says `Connected as`, the machine is connected.
+4. Run the script that stopped again.
 
-Never repeat the code in an answer, and never write it to a file. One connect lasts: do not call `connect` again unless a script says so.
+The person allows the sign-in themselves. Never open the link or allow it for them, also when a browser you drive is signed in as them. Connect only because a script said so, for work the person asked for. One connect lasts: do not run `connect.py` again unless a script says so.
 
-The machine stays signed in as the person who connected it, also after the connector is signed in as someone else. `connect.py --status` says who that is, and a script the git host refuses ("not found", 403) says who it ran as and whether to connect again.
+The machine stays signed in as the person who connected it, whoever works on it afterwards. `connect.py --status` says who that is, and a script the git host refuses ("not found", 403) says who it ran as and whether to connect again. The person can end the sign-in on the identity service's Devices page, which `connect.py` names when it connects. `connect.py --development` connects to AlisX's Development environment: pass it only when the person says so.
 
-`Couldn't reach <host>` is a different failure, and `connect` does not fix it. The machine has no network path to that host. In a cloud session, the environment's allowed domains have to include it; tell the person which host.
+`Couldn't reach <host>` is a different failure, and `connect.py` does not fix it. The machine has no network path to that host. In a cloud session, the environment's allowed domains have to include it; tell the person which host.
 
 ## Rules
 
