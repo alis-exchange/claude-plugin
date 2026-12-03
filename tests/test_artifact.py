@@ -2,31 +2,22 @@
 
     python3 -m unittest discover -s tests
 
-Each test runs the script as its own process on a temporary folder. `check`
-reaches no network; `send` reaches only a stand-in for the connector's upload
-address on this machine. The check's cases are the AlisX CLI's own
+Each test runs the script as its own process on a temporary folder. Neither
+`check` nor `files` reaches a network. The check's cases are the AlisX CLI's own
 (cli/v1/tui/internal/commands/artifacts_check_test.go), kept in step with it.
 """
 from __future__ import annotations
 
-import io
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
-import zipfile
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "skills" / "artifacts" / "scripts"
 SCRIPT = SCRIPTS / "artifact.py"
-# A token shaped like one AlisX makes: 48 bytes, in the letters of a URL.
-TOKEN = "Zm9vYmFyYmF6cXV4-Zm9vYmFyYmF6cXV4_Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4"
-KEPT_ID = "0123456789abcdef"
 
 GOOD_PAGE = """<!doctype html>
 <html lang="en">
@@ -126,62 +117,6 @@ def placed(findings: list) -> list:
     return ["%s:%d:%s" % (f["file"], f.get("line", 0), f["rule"]) for f in findings]
 
 
-class Uploads:
-    """A stand-in for the connector's upload address, on one local port. It
-    keeps every request it was sent, whatever the method."""
-
-    def __init__(self):
-        self.requests = []
-        self.answer = "kept"
-        uploads = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def say(self, status: int, words: str, headers: dict = None) -> None:
-                raw = (words + "\n").encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(raw)))
-                for name, value in (headers or {}).items():
-                    self.send_header(name, value)
-                self.end_headers()
-                self.wfile.write(raw)
-
-            def take(self):
-                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                uploads.requests.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
-                name = self.path.rsplit("/", 1)[-1]
-                if self.path.startswith("/elsewhere"):
-                    return self.say(200, "Kept elsewhere.")
-                if uploads.answer == "kept":
-                    return self.say(200, "Kept %s (%d bytes). Give `uploads/%s/%s` as `upload` to the tool that takes it, within the hour." % (name, len(body), KEPT_ID, name))
-                if uploads.answer == "plain":
-                    return self.say(200, "Done.")
-                if uploads.answer == 404:
-                    return self.say(404, "This address takes no file: it is not one AlisX gave for this file's name, or its 30 minutes are over. Get a new one with create (kind \"upload\").")
-                if uploads.answer == 413:
-                    return self.say(413, "%s is 31.0 MB, more than the 30.0 MB one file may be here. Nothing was kept." % name)
-                if uploads.answer == "echo":
-                    return self.say(502, "AlisX couldn't keep %s just now, sent to %s. Send it again in a moment." % (name, self.path))
-                if uploads.answer == 302:
-                    return self.say(302, "", {"Location": "/elsewhere" + self.path})
-
-            do_PUT = do_GET = do_POST = take
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.origin = "http://127.0.0.1:%d" % self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def address(self, name: str) -> str:
-        return "%s/uploads/%s/%s" % (self.origin, TOKEN, name)
-
-    def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-
-
 class ArtifactTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="alisx-artifact-test-")
@@ -207,7 +142,7 @@ class ArtifactTest(unittest.TestCase):
 
     def run_script(self, *args, most: int = 0):
         """Run artifact.py; answer (exit code, stdout, stderr). `most` runs it
-        with a smaller limit on what one address takes."""
+        with a smaller limit on what one call takes."""
         command = [sys.executable, str(SCRIPT)]
         if most:
             command = [sys.executable, "-c", "import sys; sys.path.insert(0, %r); sys.argv[0] = 'artifact.py'; import artifact; artifact.MOST = %d; artifact.run(artifact.main)" % (str(SCRIPTS), most)]
@@ -319,11 +254,11 @@ class Checking(ArtifactTest):
         page = self.bundle({"index.html": "<html></html>"})
         code, out, err = self.run_script("check", page)
         self.assertEqual(code, 0)
-        self.assertIn("(the AlisX connector's `read` of `artifact-design` gives the lines for the page's head)", out)
+        self.assertIn("a page that links them and styles with their roles takes the account's brand fully", out)
         packed = self.bundle({"site.zip": "PK"}) / "site.zip"
         code, zipped, err = self.run_script("check", packed)
         self.assertEqual(code, 0)
-        self.assertIn("A ZIP is checked by AlisX when the artifact is made from it; give the folder to check it here.", zipped)
+        self.assertIn("A ZIP is not text, and the AlisX connector takes text files alone: give the folder it was packed from.", zipped)
         self.assertNotIn("alis artifacts", out + zipped)
         self.assertNotIn("`alis ", out + zipped)
 
@@ -343,7 +278,7 @@ class Checking(ArtifactTest):
         self.assertTrue(source.isascii())
         code, out, err = self.run_script("--help")
         self.assertEqual(code, 0)
-        self.assertIn("artifact.py send <file or folder> --to <address>", out)
+        self.assertIn("artifact.py files <file or folder>", out)
         code, out, err = self.run_script("check")
         self.assertEqual(code, 2)
 
@@ -370,213 +305,67 @@ class Symlinks(ArtifactTest):
         self.assertEqual(result["problems"][0]["message"], "is not a regular file; a bundle holds only files and folders")
         # Nothing behind a link was counted or read.
         self.assertEqual(result["files"], 8)
-        uploads = Uploads()
-        self.addCleanup(uploads.close)
-        code, out, err = self.run_script("send", folder, "--to", uploads.address("site.zip"))
+        code, out, err = self.run_script("files", folder)
         self.assertEqual(code, 1)
-        self.assertIn("Nothing was sent", err)
-        self.assertEqual(uploads.requests, [])
+        self.assertIn("Nothing was given", err)
+        self.assertNotIn("<iframe>", out)
 
 
-class Sending(ArtifactTest):
-    def setUp(self):
-        super().setUp()
-        self.uploads = Uploads()
-        self.addCleanup(self.uploads.close)
+PICTURE = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes(range(256))
 
-    def send(self, path, name: str, *args, most: int = 0, address: str = ""):
-        """Send to the stand-in; the address is never said back, however it goes."""
-        address = address or self.uploads.address(name)
-        code, out, err = self.run_script("send", path, "--to", address, *args, most=most)
-        for unsaid in (address, TOKEN, "/uploads/"):
-            self.assertNotIn(unsaid, out + err)
-        return code, out, err
 
-    def test_a_folder_is_packed_the_same_way_every_time(self):
-        folder = self.bundle(dict(GOOD_BUNDLE, **{"a-b.txt": "x", "a/b.txt": "y", "café.txt": "z"}), "site")
-        (folder / "empty").mkdir()
-        code, out, err = self.send(folder, "site.zip")
-        self.assertEqual(code, 0, err)
-        os.utime(folder / "index.html", (1700000000, 1700000000))
-        os.utime(folder / "js", (1600000000, 1600000000))
-        os.chmod(folder / "css" / "site.css", 0o600)
-        code, out, err = self.send(folder, "site.zip")
-        self.assertEqual(code, 0, err)
-        first, second = self.uploads.requests
-        self.assertEqual(first["body"], second["body"])
+class GivingFiles(ArtifactTest):
+    """`files`: what the connector's upload_artifact is given, as text."""
 
-        self.assertEqual((first["method"], first["path"]), ("PUT", "/uploads/%s/site.zip" % TOKEN))
-        self.assertEqual(first["headers"]["content-type"], "application/octet-stream")
-        self.assertEqual(first["headers"]["content-length"], str(len(first["body"])))
-        with zipfile.ZipFile(io.BytesIO(first["body"])) as archive:
-            self.assertIsNone(archive.testzip())
-            entries = archive.infolist()
-            names = [entry.filename for entry in entries]
-            # In order of path, as the connector packs: a-b.txt before a/b.txt.
-            self.assertEqual(names, sorted(list(GOOD_BUNDLE) + ["a-b.txt", "a/b.txt", "café.txt"]))
-            self.assertLess(names.index("a-b.txt"), names.index("a/b.txt"))
-            for entry in entries:
-                self.assertFalse(entry.is_dir())
-                self.assertNotIn("\\", entry.filename)
-                self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
-                self.assertEqual(entry.external_attr >> 16, 0o100644)
-                self.assertEqual(entry.compress_type, zipfile.ZIP_DEFLATED)
-                self.assertEqual(archive.read(entry), (folder / entry.filename).read_bytes())
+    def given(self, *args, most: int = 0):
+        code, out, err = self.run_script("files", *args, most=most)
+        self.assertEqual(code, 0, out + err)
+        lead = out.index("Give this list as `files`")
+        head, listed = out[:lead], out[out.index("\n", lead) + 1:]
+        return head, json.loads(listed)
 
-    def test_what_comes_next_is_said(self):
-        folder = self.bundle(GOOD_BUNDLE, "site")
-        code, out, err = self.send(folder, "site.zip")
-        self.assertEqual((code, err), (0, ""))
-        size = len(self.uploads.requests[0]["body"])
-        self.assertEqual(out.splitlines(), [
-            "Kept site.zip (%d bytes). Give `uploads/%s/site.zip` as `upload` to the tool that takes it, within the hour." % (size, KEPT_ID),
-            'Next, with the AlisX connector: create, kind "artifact", with options.uploaded_files {"site.zip": "uploads/%s/site.zip"} '
-            'and a title (a new version of an existing artifact: kind "artifact version", in artifacts/<id>).' % KEPT_ID,
-        ])
-        # Words that name nothing kept are printed alone.
-        self.uploads.answer = "plain"
-        code, out, err = self.send(folder, "site.zip")
-        self.assertEqual((code, out), (0, "Done.\n"))
+    def test_a_folders_text_files_are_given_and_the_rest_named(self):
+        bundle = dict(GOOD_BUNDLE, **{"img/chart.png": PICTURE})
+        head, listed = self.given(self.bundle(bundle, "site"))
+        self.assertEqual([f["path"] for f in listed],
+                         ["css/site.css", "data/rows.json", "img/chart@2x.png", "img/paper.png", "index.html", "js/app.js", "js/rows.js"])
+        self.assertEqual(listed[4], {"path": "index.html", "content": GOOD_PAGE})
+        self.assertIn("Left out img/chart.png: it is not text (%d bytes)." % len(PICTURE), head)
+        self.assertIn("where the page uses it, it will show nothing", head)
 
-    def test_a_single_file_is_sent_as_it_is(self):
-        picture = bytes(range(256)) * 40
-        for name, body in (("chart.png", picture), ("notes.md", b"# Notes\n"), ("site.zip", b"PK\x03\x04 not unpacked here"), ("report.pdf", b"%PDF-1.7")):
-            path = self.bundle({name: body}) / name
-            code, out, err = self.send(path, name)
-            self.assertEqual(code, 0, err)
-            sent = self.uploads.requests[-1]
-            self.assertEqual((sent["method"], sent["body"]), ("PUT", body))
-            self.assertEqual(sent["headers"]["content-length"], str(len(body)))
-            self.assertNotIn("Sending", out)
-            self.assertIn('{"%s": "uploads/%s/%s"}' % (name, KEPT_ID, name), out)
-        page = self.bundle({"report.html": '<html><head><meta name="viewport" content="x"></head><body><form></form></body></html>'}) / "report.html"
-        code, out, err = self.send(page, "q3 report (final).html".replace(" ", "%20"))
-        self.assertEqual(code, 0, err)
-        lines = out.splitlines()
-        # Warnings and the note are said and stop nothing.
-        self.assertTrue(lines[0].startswith("warning  report.html:1 has a <form>"))
-        self.assertIn("A single HTML file is uploaded by itself: everything it uses must be inline.", lines)
-        self.assertIn("Sending report.html as q3 report (final).html: the address was made for that name, and it is the name AlisX keeps.", lines)
-        self.assertEqual(self.uploads.requests[-1]["path"], "/uploads/%s/q3%%20report%%20(final).html" % TOKEN)
-
-    def test_a_page_with_problems_is_not_sent(self):
-        code, out, err = self.send(self.bundle({"index.html": REFUSED_PAGE}), "site.zip")
+    def test_a_page_with_problems_gives_nothing(self):
+        code, out, err = self.run_script("files", self.bundle({"index.html": REFUSED_PAGE}))
         self.assertEqual(code, 1)
-        self.assertIn("problem  index.html:9 has an <iframe>, which the sandbox does not load", out)
         self.assertIn("12 problem(s) to fix before sending", out)
-        self.assertIn("Nothing was sent", err)
-        self.assertEqual(self.uploads.requests, [])
+        self.assertIn("Nothing was given: fix what is listed as a problem and run this again.", err)
+        self.assertNotIn("Give this list", out)
 
-    def test_a_folder_needs_an_address_for_a_zip(self):
-        folder = self.bundle(GOOD_BUNDLE, "_q3 report")
-        code, out, err = self.send(folder, "index.html")
-        self.assertEqual(code, 1)
-        self.assertIn("The address was made for a file named `index.html`, and a folder is sent as one .zip.", err)
-        self.assertIn('an address for `q3 report.zip` (create, kind "upload", options.files ["q3 report.zip"])', err)
-        self.assertIn("Nothing was sent", err)
-        self.assertEqual(self.uploads.requests, [])
-        code, out, err = self.send(folder, "Site.ZIP")
+    def test_a_single_file_is_given_as_it_is(self):
+        notes = self.bundle({"notes.md": "\ufeff# Notes\n\nDone.\n"}) / "notes.md"
+        head, listed = self.given(notes)
+        self.assertEqual(listed, [{"path": "notes.md", "content": "# Notes\n\nDone.\n"}])
+        page = self.bundle({"q3.html": "<html><body><p>Q3</p></body></html>"}) / "q3.html"
+        head, listed = self.given(page)
+        self.assertIn("A single HTML file is sent by itself: everything it uses must be inline.", head)
+        self.assertEqual(listed[0]["path"], "q3.html")
+
+    def test_another_entrypoint_is_said(self):
+        folder = self.bundle({"report.html": "<html><body>r</body></html>"})
+        code, out, err = self.run_script("files", folder, "--entrypoint", "report.html")
         self.assertEqual(code, 0, err)
+        self.assertIn('upload_artifact, with `entrypoint` "report.html"', out)
 
-    def test_more_than_an_address_takes_is_not_sent(self):
-        # A file of one byte more than 30 MB, which takes no room on disk.
-        big = self.root / "film.bin"
-        with open(big, "wb") as handle:
-            handle.truncate((30 << 20) + 1)
-        code, out, err = self.send(big, "film.bin")
+    def test_past_what_one_call_takes_is_left_out(self):
+        folder = self.bundle({"index.html": "<html><body>%s</body></html>" % ("x" * 3000), "notes.md": "y" * 3000})
+        head, listed = self.given(folder, most=4000)
+        self.assertEqual([f["path"] for f in listed], ["index.html"])
+        self.assertIn("Left out notes.md: the files before it come to the 3.9 kB one call takes", head)
+
+    def test_nothing_that_is_text_is_said(self):
+        picture = self.bundle({"chart.png": PICTURE}) / "chart.png"
+        code, out, err = self.run_script("files", picture)
         self.assertEqual(code, 1)
-        self.assertIn("is 30.0 MB, more than the 30.0 MB one address takes, so nothing was sent.", err)
-        self.assertIn("big files left out, or the AlisX CLI", err)
-        # A folder is measured as it is sent: packed.
-        noise = os.urandom(6000)
-        folder = self.bundle(dict(GOOD_BUNDLE, **{"noise.bin": noise}), "site")
-        code, out, err = self.send(folder, "site.zip", most=4000)
-        self.assertEqual(code, 1)
-        self.assertIn("packed as a .zip is", err)
-        self.assertIn("more than the 3.9 kB one address takes, so nothing was sent.", err)
-        self.assertEqual(self.uploads.requests, [])
-        code, out, err = self.send(folder, "site.zip", most=40000)
-        self.assertEqual(code, 0, err)
-
-    def test_a_refusal_is_said_in_the_servers_words(self):
-        folder = self.bundle(GOOD_BUNDLE, "site")
-        for answer, words in ((404, "This address takes no file: it is not one AlisX gave for this file's name, or its 30 minutes are over."),
-                              (413, "site.zip is 31.0 MB, more than the 30.0 MB one file may be here. Nothing was kept."),
-                              ("echo", "AlisX couldn't keep site.zip just now, sent to <the address>. Send it again in a moment.")):
-            self.uploads.answer = answer
-            code, out, err = self.send(folder, "site.zip")
-            self.assertEqual((code, out), (1, ""), answer)
-            self.assertIn(words, err)
-            self.assertNotIn("Next, with the AlisX connector", out + err)
-
-    def test_a_redirect_is_never_followed(self):
-        self.uploads.answer = 302
-        code, out, err = self.send(self.bundle(GOOD_BUNDLE, "site"), "site.zip")
-        self.assertEqual((code, out), (1, ""))
-        self.assertIn("127.0.0.1 answered with a redirect (302), and a redirect is never followed", err)
-        self.assertNotIn("elsewhere", out + err)
-        # One request, to the address: the file went nowhere else.
-        self.assertEqual([(r["method"], r["path"]) for r in self.uploads.requests], [("PUT", "/uploads/%s/site.zip" % TOKEN)])
-
-    def test_a_host_that_cannot_be_reached_is_named_alone(self):
-        with socket.socket() as taken:
-            taken.bind(("127.0.0.1", 0))
-            port = taken.getsockname()[1]
-        folder = self.bundle(GOOD_BUNDLE, "site")
-        code, out, err = self.send(folder, "site.zip", address="http://127.0.0.1:%d/uploads/%s/site.zip" % (port, TOKEN))
-        self.assertEqual((code, out), (1, ""))
-        self.assertTrue(err.startswith("Couldn't reach 127.0.0.1 ("), err)
-        self.assertIn("Nothing was sent. In a cloud session the environment's allowed domains must include it; otherwise check the network and run this again.", err)
-        # https to a server that speaks none: the same line, whatever the reason.
-        code, out, err = self.send(folder, "site.zip", address=self.uploads.address("site.zip").replace("http://", "https://"))
-        self.assertEqual(code, 1)
-        self.assertTrue(err.startswith("Couldn't reach 127.0.0.1 ("), err)
-        self.assertNotIn("Traceback", err)
-
-    def test_an_address_that_is_not_one_is_refused_without_saying_it(self):
-        folder = self.bundle(GOOD_BUNDLE, "site")
-        for address in ("http://example.com/uploads/%s/site.zip" % TOKEN,
-                        "ftp://127.0.0.1/uploads/%s/site.zip" % TOKEN,
-                        self.uploads.origin + "/uploads/%s" % TOKEN,
-                        self.uploads.origin + "/files/%s/site.zip" % TOKEN,
-                        self.uploads.address("site.zip") + "?x=1",
-                        self.uploads.address("a/b/site.zip"),
-                        "uploads/%s/site.zip" % TOKEN):
-            code, out, err = self.run_script("send", folder, "--to", address)
-            self.assertEqual((code, out), (2, ""), address)
-            self.assertIn("The address given with --to is", err)
-            self.assertNotIn(TOKEN, err)
-            self.assertEqual(len(err.splitlines()), 1)
-        # A line that does not parse does not say the address either.
-        for args in (["send", folder, "--to", self.uploads.address("site.zip"), self.uploads.address("more.zip")],
-                     ["send", "--to=" + self.uploads.address("site.zip")],
-                     ["post", self.uploads.address("site.zip")]):
-            code, out, err = self.run_script(*args)
-            self.assertEqual(code, 2)
-            self.assertNotIn(TOKEN, out + err)
-        self.assertEqual(self.uploads.requests, [])
-
-
-class Packing(ArtifactTest):
-    """What cannot be seen from outside a process: a file that changes while
-    it is packed. The script's own functions are called here."""
-
-    def test_a_file_that_changed_size_is_refused(self):
-        sys.path.insert(0, str(SCRIPTS))
-        self.addCleanup(sys.path.remove, str(SCRIPTS))
-        import artifact
-        folder = self.bundle(GOOD_BUNDLE, "site")
-        result = artifact.check(str(folder), "index.html")
-        self.assertTrue(result.ok)
-        for change in ("longer", "shorter", "gone"):
-            path = folder / "js" / "rows.js"
-            if change == "gone":
-                path.unlink()
-            else:
-                path.write_text(GOOD_BUNDLE["js/rows.js"] + "\n// more" if change == "longer" else "export")
-            with self.assertRaises(artifact.Stop) as stopped:
-                artifact.pack(str(folder), result.sizes, io.BytesIO())
-            self.assertIn("js/rows.js changed while it was being packed, so nothing was sent.", str(stopped.exception))
+        self.assertIn("No file of %s is text" % picture, err)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Check a page or a folder for the AlisX artifacts sandbox, and send it.
+"""Check a page or a folder for the AlisX artifacts sandbox, and give its files as text.
 
     artifact.py check <file or folder> [--entrypoint index.html] [--json]
-    artifact.py send <file or folder> --to <address> [--entrypoint index.html]
+    artifact.py files <file or folder> [--entrypoint index.html]
 
 check reads a static HTML page, or the folder of one, as the artifacts
 sandbox will serve it and names what would not work there: a load from
@@ -11,12 +11,11 @@ new Function, frames. It reads files only: it runs nothing, follows no
 symlink and reaches no network. A problem stops a page working (exit 1); a
 warning is worth a look and stops nothing.
 
-send runs the same check, then sends the file as it is, or the folder packed
-into one .zip, to an address the AlisX connector gave: create, kind "upload",
-with options.files naming the file (a folder: ["<folder>.zip"]). An address
-takes the one file it was made for, of at most 30 MB, for 30 minutes. The
-address is the credential, so it is never printed. Nothing is made on AlisX
-by sending: the last line says what to ask the connector for next.
+files runs the same check, then prints the file, or every file of the
+folder, as the JSON list the AlisX connector's upload_artifact takes in
+`files`: [{"path": ..., "content": ...}]. The connector takes text alone, at
+most 10 MB a call: a file that is not text (an image, a PDF, a font) is left
+out and named, and so is everything past the limit.
 
 Neither command needs this machine to be connected to AlisX.
 """
@@ -24,24 +23,17 @@ from __future__ import annotations
 
 import argparse
 import codecs
-import http.client
 import json
 import os
 import posixpath
 import re
 import stat
 import sys
-import tempfile
-import urllib.error
-import urllib.parse
-import urllib.request
-import zipfile
 
 EXIT_FAILED = 1
 EXIT_USAGE = 2
-TIMEOUT = 120
-# The most one address takes.
-MOST = 30 << 20
+# The most the files of one upload_artifact call may come to.
+MOST = 10 << 20
 
 
 class Stop(Exception):
@@ -93,8 +85,8 @@ MAX_CHECKED = 4 << 20
 MAX_FILES = 2000
 MAX_BYTES = 250 << 20
 
-ZIP_NOTE = "A ZIP is checked by AlisX when the artifact is made from it; give the folder to check it here."
-HTML_NOTE = "A single HTML file is uploaded by itself: everything it uses must be inline."
+ZIP_NOTE = "A ZIP is not text, and the AlisX connector takes text files alone: give the folder it was packed from."
+HTML_NOTE = "A single HTML file is sent by itself: everything it uses must be inline."
 
 _S = rb"[\t\n\f\r ]"
 _URL = rb"[uU][rR][lL]\("
@@ -389,7 +381,7 @@ class Check:
             if not viewport:
                 self.warning(file, 0, "viewport", 'has no <meta name="viewport" content="width=device-width, initial-scale=1">; it will be small on a phone')
             if not tokens:
-                self.warning(file, 0, "tokens", "does not link the hosted tokens (" + CURRENT_TOKENS + "); a page styled with their roles takes the account's brand fully (the AlisX connector's `read` of `artifact-design` gives the lines for the page's head)")
+                self.warning(file, 0, "tokens", "does not link the hosted tokens (" + CURRENT_TOKENS + "); a page that links them and styles with their roles takes the account's brand fully")
 
     def findings(self) -> list:
         """One line for each problem, then each warning, then the note."""
@@ -523,34 +515,7 @@ def _check(root: str, entrypoint: str) -> Check:
     return result
 
 
-# --- packing and sending -----------------------------------------------------
-
-
-def pack(root: str, sizes: dict, out) -> None:
-    """Pack a folder's files into one ZIP as AlisX packs one: in order of
-    path, with forward slashes, deflated, each a plain file of mode 0644 dated
-    1 January 1980 and no entry for a folder, so that the same files always
-    give the same bytes. `sizes` is each file's size as the check read it."""
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name in sorted(sizes):
-            entry = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
-            entry.compress_type = zipfile.ZIP_DEFLATED
-            entry.create_system = 3
-            entry.external_attr = (stat.S_IFREG | 0o644) << 16
-            entry.file_size = size = sizes[name]
-            copied = 0
-            try:
-                with _open(os.path.join(root, *name.split("/"))) as source, archive.open(entry, "w") as target:
-                    while copied <= size:
-                        piece = source.read(min(1 << 20, size + 1 - copied))
-                        if not piece:
-                            break
-                        target.write(piece)
-                        copied += len(piece)
-            except OSError:
-                copied = -1
-            if copied != size:
-                raise Stop("%s changed while it was being packed, so nothing was sent. Run this again once nothing is writing to the folder." % name)
+# --- the files, as text --------------------------------------------------------
 
 
 def size(count: int) -> str:
@@ -561,174 +526,80 @@ def size(count: int) -> str:
     return "%d bytes" % count
 
 
-UPLOAD_PATH = re.compile(r"^/uploads/([A-Za-z0-9_-]+)/([^/]+)$")
-UPLOAD_REFERENCE = re.compile(r"uploads/[0-9a-f]{16}/[^`\s]+")
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
-NOT_AN_ADDRESS = (
-    "The address given with --to is not one the AlisX connector gives. An address is "
-    "https://<the connector>/uploads/<token>/<file name>, as the answer to create (kind "
-    "\"upload\") has it: pass it whole and unchanged. Nothing was sent."
-)
-
-
-class Address:
-    """Where a file is sent. It is the credential: only its host and the file
-    name it was made for are ever said."""
-
-    def __init__(self, given: str):
-        given = given.strip()
-        try:
-            parts = urllib.parse.urlsplit(given)
-            host, _ = parts.hostname, parts.port
-            path = UPLOAD_PATH.match(parts.path)
-            name = urllib.parse.unquote(path.group(2), errors="strict") if path else ""
-        except ValueError:
-            raise Stop(NOT_AN_ADDRESS, EXIT_USAGE)
-        if (re.search(r"[\x00-\x20\x7f]", given) or parts.scheme not in ("http", "https") or not host or not name
-                or parts.query or parts.fragment or parts.username or parts.password):
-            raise Stop(NOT_AN_ADDRESS, EXIT_USAGE)
-        if parts.scheme == "http" and host not in LOCAL_HOSTS:
-            raise Stop(
-                "The address given with --to is plain http, to %s. AlisX gives only https addresses: "
-                "pass the address as the connector's answer has it. Nothing was sent." % host, EXIT_USAGE
-            )
-        self.url, self.host, self.name = given, host, name
-        # What must never be said: the address, its path, and its token alone.
-        self._unsaid = sorted({given, parts.path} | ({path.group(1)} if len(path.group(1)) >= 16 else set()), key=len, reverse=True)
-
-    def without(self, text: str) -> str:
-        """Text with the address taken out of it, wherever it came from."""
-        for unsaid in self._unsaid:
-            text = text.replace(unsaid, "<the address>")
-        return text
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """The address goes to the one place it was made for."""
-
-    def redirect_request(self, *args, **kwargs):
+def _as_text(data: bytes):
+    """A file's text, or None for a file that is not text."""
+    if b"\x00" in data:
+        return None
+    try:
+        return codecs.decode(data, "utf-8-sig")
+    except UnicodeDecodeError:
         return None
 
 
-def put(address: Address, body: bytes) -> tuple:
-    """Send the bytes with one PUT; answer (status, the server's words)."""
-    request = urllib.request.Request(
-        address.url, data=body, method="PUT",
-        headers={"Content-Type": "application/octet-stream", "Content-Length": str(len(body))},
-    )
-    try:
-        try:
-            with urllib.request.build_opener(_NoRedirect).open(request, timeout=TIMEOUT) as response:
-                status, raw = response.status, response.read(1 << 16)
-        except urllib.error.HTTPError as refused:
-            status, raw = refused.code, refused.read(1 << 16)
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as failed:
-        reason = address.without(str(getattr(failed, "reason", failed) or type(failed).__name__))
-        raise Stop(
-            "Couldn't reach %s (%s). Nothing was sent. In a cloud session the environment's "
-            "allowed domains must include it; otherwise check the network and run this again." % (address.host, reason)
-        )
-    return status, address.without(raw.decode("utf-8", "replace")).strip()[:500]
-
-
-def zip_name(folder: str) -> str:
-    """A name for a folder's .zip that an address can be asked for."""
-    name = re.sub(r"[^\w .()-]+", "-", os.path.basename(os.path.abspath(folder))).lstrip(" ._()-")
-    return (name or "artifact") + ".zip"
-
-
-def too_large(what: str, count: int) -> Stop:
-    return Stop(
-        "%s is %s, more than the %s one address takes, so nothing was sent. A larger bundle "
-        "needs its big files left out, or the AlisX CLI." % (what, size(count), size(MOST))
-    )
-
-
-def send(path: str, to: str, entrypoint: str) -> int:
-    address = Address(to)
+def text_files(path: str, entrypoint: str) -> tuple:
+    """The files a call carries, as [{"path", "content"}], and those left out
+    as (name, why). The check runs first; a problem stops it."""
     result = check(path, entrypoint)
     if not result.ok:
         say(result.summary())
-        raise Stop("Nothing was sent: fix what is listed as a problem and run this again.")
+        raise Stop("Nothing was given: fix what is listed as a problem and run this again.")
     for line in result.findings():
         say(line)
     if result.folder:
-        if not address.name.lower().endswith(".zip"):
-            name = zip_name(path)
-            raise Stop(
-                "The address was made for a file named `%s`, and a folder is sent as one .zip. Ask the "
-                "AlisX connector for an address for `%s` (create, kind \"upload\", options.files %s) and "
-                "run this again with it. Nothing was sent." % (address.name, name, json.dumps([name], ensure_ascii=False))
-            )
-        with tempfile.TemporaryFile() as packed:
-            pack(path, result.sizes, packed)
-            if packed.tell() > MOST:
-                raise too_large("%s packed as a .zip" % path, packed.tell())
-            packed.seek(0)
-            body = packed.read()
+        named = [(name, os.path.join(path, *name.split("/"))) for name in sorted(result.sizes)]
     else:
-        if result.bytes > MOST:
-            raise too_large(path, result.bytes)
+        named = [(os.path.basename(os.path.abspath(path)), path)]
+    carried, left_out, total = [], [], 0
+    for name, where in named:
         try:
-            with _open(path) as source:
-                body = source.read(result.bytes + 1)
+            with _open(where) as source:
+                data = source.read(MOST + 1)
         except OSError:
-            body = b""
-        if len(body) != result.bytes:
-            raise Stop("%s changed while it was being read, so nothing was sent. Run this again once nothing is writing to it." % path)
-        own = os.path.basename(os.path.abspath(path))
-        if own != address.name:
-            say("Sending %s as %s: the address was made for that name, and it is the name AlisX keeps." % (own, address.name))
-
-    status, words = put(address, body)
-    if status == 200:
-        say(words)
-        reference = UPLOAD_REFERENCE.search(words)
-        if reference:
-            say(
-                "Next, with the AlisX connector: create, kind \"artifact\", with options.uploaded_files {%s: %s} "
-                "and a title (a new version of an existing artifact: kind \"artifact version\", in artifacts/<id>)."
-                % (json.dumps(address.name, ensure_ascii=False), json.dumps(reference.group(), ensure_ascii=False))
-            )
-        return 0
-    if 300 <= status < 400:
-        raise Stop(
-            "%s answered with a redirect (%d), and a redirect is never followed: an address is sent "
-            "only to where it was made for. Nothing was kept. Ask the AlisX connector for a new "
-            "address and run this again." % (address.host, status)
-        )
-    raise Stop(words or "%s answered %d with no words, and kept nothing. Ask the AlisX connector for a new address and run this again." % (address.host, status))
+            left_out.append((name, "it could not be read"))
+            continue
+        text = _as_text(data)
+        if text is None:
+            left_out.append((name, "it is not text (%s)" % size(len(data))))
+            continue
+        weight = len(text.encode("utf-8"))
+        if total + weight > MOST:
+            left_out.append((name, "the files before it come to the %s one call takes" % size(MOST)))
+            continue
+        total += weight
+        carried.append({"path": name, "content": text})
+    return carried, left_out, result
 
 
-class _Parser(argparse.ArgumentParser):
-    """A parser that never says an address back, whatever was wrong with the line."""
-
-    def error(self, message: str):
-        for word in sys.argv[1:]:
-            for part in (word, word.split("=", 1)[-1]):
-                if "://" in part or "/uploads/" in part:
-                    message = message.replace(part, "<the address>")
-        super().error(message)
+def files(path: str, entrypoint: str) -> int:
+    carried, left_out, result = text_files(path, entrypoint)
+    if not carried:
+        raise Stop("No file of %s is text, and the AlisX connector takes text files alone, so there is nothing to give it." % path)
+    for name, why in left_out:
+        say("Left out %s: %s. The AlisX connector takes text files alone, at most %s a call: where the page uses it, it will show nothing." % (name, why, size(MOST)))
+    entry = ""
+    if result.folder and result.entrypoint != "index.html":
+        entry = ", with `entrypoint` %s" % json.dumps(result.entrypoint, ensure_ascii=False)
+    say("Give this list as `files` to the AlisX connector's upload_artifact%s (with `artifact` to add a new version):" % entry)
+    say(json.dumps(carried, indent=1, ensure_ascii=False))
+    return 0
 
 
 def main() -> int:
-    parser = _Parser(prog="artifact.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", metavar="{check,send}")
+    parser = argparse.ArgumentParser(prog="artifact.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", metavar="{check,files}")
     commands.required = True
-    checking = commands.add_parser("check", help="check a page or a folder works in the artifacts sandbox, without sending it",
-                                   description="Check a page or a folder works in the artifacts sandbox, without sending it.")
-    sending = commands.add_parser("send", help="check a page, a file or a folder, then send it to an address the AlisX connector gave",
-                                  description="Check a page, a file or a folder, then send it to an address the AlisX connector gave.")
-    for command in (checking, sending):
+    checking = commands.add_parser("check", help="check a page or a folder works in the artifacts sandbox",
+                                   description="Check a page or a folder works in the artifacts sandbox.")
+    giving = commands.add_parser("files", help="check a page or a folder, then print its text files as upload_artifact takes them",
+                                 description="Check a page or a folder, then print its text files as the AlisX connector's upload_artifact takes them.")
+    for command in (checking, giving):
         command.add_argument("path", metavar="file-or-folder", help="the page, the file, or the folder that holds the page")
         command.add_argument("--entrypoint", default="index.html", help="the page a folder opens with (default: index.html)")
     checking.add_argument("--json", action="store_true", help="print the result as JSON")
-    sending.add_argument("--to", required=True, metavar="address",
-                         help="the address the connector's create (kind \"upload\") gave for this file; a folder needs one for <folder>.zip")
     args = parser.parse_args()
 
-    if args.command == "send":
-        return send(args.path, args.to, args.entrypoint)
+    if args.command == "files":
+        return files(args.path, args.entrypoint)
     result = check(args.path, args.entrypoint)
     say(json.dumps(result.answer(), indent=2, ensure_ascii=False) if args.json else result.summary())
     return 0 if result.ok else EXIT_FAILED

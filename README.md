@@ -15,19 +15,19 @@ Once AlisX is in Claude's plugin directory, install it from there. In Claude Cod
 
 If you have the earlier AlisX plugin for the CLI, turn it off first (`/plugin disable alis@alis`): the two give opposite advice on whether to use the CLI. Before version 2.0.0 this plugin was named `alis` too: if you installed `alis@alisx`, uninstall it and install `alisx@alisx`.
 
-If your Claude account already has the AlisX connector at `https://mcp-v2.alisx.com` (added in Claude's settings), Claude Code may list the plugin's own entry beside it as needing a sign-in, and tell you it cannot reach AlisX until you sign it in. Sign it in once with `/mcp`: both are the same server.
+If your Claude account already has the AlisX connector at `https://mcp-v3.alisx.com` (added in Claude's settings), Claude Code may list the plugin's own entry beside it as needing a sign-in, and tell you it cannot reach AlisX until you sign it in. Sign it in once with `/mcp`: both are the same server.
 
 ## What is in it
 
 | Part | Where | What it is for |
 | --- | --- | --- |
-| The AlisX connector | `.mcp.json` | The platform's work: skills, Alis Ideate, artifacts, and Define, Build, Deploy. It is the server `alis.os.mcp.v2` at `https://mcp-v2.alisx.com` |
+| The AlisX connector | `.mcp.json` | The platform's work: skills, Alis Ideate, artifacts, and Define, Build, Deploy. It is the server `alis.os.mcp.v3` at `https://mcp-v3.alisx.com` |
 | The `dbd` skill | `skills/dbd/` | The machine's work on a service's code, and the order in which machine steps and connector calls alternate |
-| Seven scripts | `skills/dbd/scripts/` | What has to happen where the code is |
+| Eight scripts | `skills/dbd/scripts/` | What has to happen where the code is, and calling a deployed service |
 | The `artifacts` skill | `skills/artifacts/` | Sharing a page or a file as a link: which way a page reaches the connector, and what the check before sending looks for |
-| One script | `skills/artifacts/scripts/` | `artifact.py`: checks a page as the artifacts sandbox will serve it, and sends a file or a folder from disk |
+| One script | `skills/artifacts/scripts/` | `artifact.py`: checks a page as the artifacts sandbox will serve it, and gives a file or a folder on disk as the text files the connector takes |
 
-The skills are few on purpose. The connector describes itself (its instructions, its tools, its `describe` tool), and how to do a piece of work lives in the AlisX Skill Store, which the connector searches. The plugin's skills hold only what neither can know: the machine's half.
+The skills are few on purpose. The connector describes itself (its instructions and its tools' descriptions), and how to do a piece of work lives in the AlisX Skill Store, which the connector searches. The plugin's skills hold only what neither can know: the machine's half.
 
 There are no hooks yet. Everything here works where no hook runs.
 
@@ -42,12 +42,13 @@ Python 3 and git, standard library only: nothing to install.
 | `install_packages.py` | Signs the machine in to a product's package registries and runs the install commands AlisX generates (`--after <operation>`: waits for a define first; `--auth-only`: the sign-in alone) |
 | `fetch_envs.py` | Writes a deployment environment's variables to `.alis/.env` in the product's clone |
 | `run.py` | Runs a service on the machine against a deployment environment: its variables, its key and the package registries |
+| `invoke.py` | Calls a method of a service where it is deployed, with the request and the answer as JSON, or lists its methods and a method's request. AlisX makes the call: no credential for the service comes to the machine |
 | `create_block.py` | Creates a code block from a service's files |
 | `merge_block.py` | Merges an installed block's branch into the main branches and pushes |
 
 `_alisx.py` is what they share: the sign-in, the calls to the API, names and folders, and git.
 
-`artifact.py`, in the `artifacts` skill, stands alone and needs no sign-in: `check` reads a page and reaches nothing, and `send` sends to an address the connector made for that one file, which is its leave.
+`artifact.py`, in the `artifacts` skill, stands alone, needs no sign-in and reaches nothing: `check` reads a page, and `files` prints a page's or a folder's text files for Claude to give the connector.
 
 ## How sign-in works
 
@@ -73,12 +74,11 @@ The scripts call the public API in JSON over HTTPS: `POST https://api.alisx.com/
 
 | Where | What goes there | When |
 | --- | --- | --- |
-| `https://mcp-v2.alisx.com` | Claude's calls to the AlisX connector | Whenever Claude uses a connector tool, signed in as you |
+| `https://mcp-v3.alisx.com` | Claude's calls to the AlisX connector | Whenever Claude uses a connector tool, signed in as you |
 | `https://identity.alisx.com` (`https://identity.alisx.dev` for a Development sign-in) | The request that starts a sign-in, then the requests that collect it once you allowed it; afterwards each renewal of the scripts' short-lived token | When `connect.py` connects the computer, and when a script's token has run out |
-| `https://api.alisx.com` (`https://api.alisx.dev` for a Development sign-in) | The scripts' API calls: names, versions, deployment environments, operations | Each script that needs AlisX |
+| `https://api.alisx.com` (`https://api.alisx.dev` for a Development sign-in) | The scripts' API calls: names, versions, deployment environments, operations, and a request `invoke.py` asks AlisX to send to a deployed service | Each script that needs AlisX |
 | `https://git.{build environment}.alis.dev` (`alisdev.dev` for Development) | git clone, pull and push of a product's repos | `git.py` and `merge_block.py`, for that one command |
 | A product's package registries, as AlisX names them | The install commands of Go, npm, pip and Dart, signed in with your token | `install_packages.py` |
-| An upload address the connector gives | The page, file or folder you chose to share | `artifact.py send`, for that one file |
 | The AlisX API | A service's code, Terraform and protos, listed for you first | `create_block.py`, only with `--confirm` after you said yes |
 
 Kept on the computer and sent nowhere else:
@@ -101,3 +101,5 @@ The tests run each script as its own process against a stand-in for the identity
 
 - **Five languages.** `install_packages.py` sets up Go, Node, Python and Dart. .NET, Swift, Rust, Java and Kotlin are named and left to the AlisX CLI.
 - **Previews and workstation handoff** stay with the AlisX CLI.
+- **Files that are not text** (images, PDFs, fonts) cannot be shared as artifacts yet: the connector takes text files alone.
+- **Code blocks**: installing, upgrading and publishing one has no connector tool; the AlisX console does it.

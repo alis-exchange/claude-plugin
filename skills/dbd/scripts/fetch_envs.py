@@ -4,7 +4,7 @@
     fetch_envs.py <build environment>.<product> <deployment environment> [--production]
 
 It only reads: nothing about the environment changes. Changing a variable is
-the connector's work (`update`, part variables), never this script's.
+the connector's work (`update_environment`), never this script's.
 
 The values are written to the product's clone, where git ignores them:
 

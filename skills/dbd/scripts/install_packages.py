@@ -13,7 +13,7 @@ package registries, and runs the commands AlisX generates for each: an
 install, then the service's own defined package at its newest version, or at
 exactly --version. It says which version the code moved from and to.
 
-Right after the connector's `define`, pass the operation it named with
+Right after the connector's `define_service`, pass the operation it named with
 --after: the script waits until that define has generated the packages of the
 languages this service's code is written in (not the other languages, which
 take longer), then takes its version in. There is no need to wait for the
@@ -249,11 +249,11 @@ def wait_for_define(operation: str, languages: set) -> str:
         answer = alisx.api("OperationsService", "GetOperation", {"name": name})
         kind = (answer.get("metadata") or {}).get("@type", "") + (answer.get("response") or {}).get("@type", "")
         if kind and "RunDefine" not in kind:
-            raise alisx.Stop("%s is not a define, so it has no packages to wait for. Pass the operation the connector's `define` named." % name, alisx.EXIT_USAGE)
+            raise alisx.Stop("%s is not a define, so it has no packages to wait for. Pass the operation the connector's `define_service` named." % name, alisx.EXIT_USAGE)
         failure = answer.get("error") or {}
         if failure.get("message") or failure.get("code"):
             raise alisx.Stop(
-                "The define %s failed: %s. Nothing was installed. The connector says more: `read`, thing `%s`."
+                "The define %s failed: %s. Nothing was installed. The connector says more: `get_operation` with `operation` %s."
                 % (name, failure.get("message") or "no reason given", name)
             )
         said = answer.get("response") if answer.get("done") and answer.get("response") else answer.get("metadata") or {}
@@ -266,7 +266,7 @@ def wait_for_define(operation: str, languages: set) -> str:
             if artifact.get("state") == "FAILED":
                 raise alisx.Stop(
                     "The define %s made version %s, but its %s package failed to generate: %s. Nothing was installed. "
-                    "The connector says more: `read`, thing `%s`."
+                    "The connector says more: `get_operation` with `operation` %s."
                     % (name, version or "?", key, artifact.get("errorMessage") or "no reason given", name)
                 )
         ready = version and mine and all(artifact.get("state") == "GENERATED" for artifact in mine.values())
@@ -275,7 +275,7 @@ def wait_for_define(operation: str, languages: set) -> str:
             alisx.say("Defined %s after %d s%s." % (version, time.time() - started, "; still generating, and not needed here: " + ", ".join(others) if others else ""))
             return version
         if answer.get("done"):
-            raise alisx.Stop("The define %s finished without naming a version. The connector says more: `read`, thing `%s`." % (name, name))
+            raise alisx.Stop("The define %s finished without naming a version. The connector says more: `get_operation` with `operation` %s." % (name, name))
         if time.time() - started > DEFINE_WAIT:
             raise alisx.Stop(
                 "The define %s is still generating after %d s. Nothing was installed. Run this again with the same --after to wait on."
@@ -427,7 +427,7 @@ def main() -> int:
         raise alisx.Stop(
             "Failed in: %s. Read the package manager's own output above; the manifests "
             "may be half changed (see `git status`). A version that was only just "
-            "defined may still be generating: wait for the define with the connector's `wait`, "
+            "defined may still be generating: wait for the define with the connector's `get_operation` (with `wait_seconds`), "
             "then run this again." % "; ".join(failed)
         )
     for location in locations:
@@ -437,7 +437,7 @@ def main() -> int:
             alisx.say("%s: the service's own package went from %s to %s." % (os.path.relpath(location["manifestPath"], str(folder)), was or "none", now))
         elif now:
             alisx.say("%s: the service's own package is at %s, as it was." % (os.path.relpath(location["manifestPath"], str(folder)), now))
-    alisx.say("Done: %d location(s). Next: build and test, commit, `git.py push`, then the connector's `build`." % done)
+    alisx.say("Done: %d location(s). Next: build and test, commit, `git.py push`, then the connector's `build_service` and `deploy_service`." % done)
     return 0
 
 

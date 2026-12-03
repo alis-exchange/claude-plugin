@@ -495,6 +495,143 @@ class Running(ScriptTest):
         self.assertEqual(self.platform.called("EnvironmentsService/GenerateEnvironmentCredentials"), [])
 
 
+class Invoking(ScriptTest):
+    BOOKS = "organisations/alis/products/zz/neurons/books-v1"
+    DEV = "organisations/alis/products/zz/environments/dev-1"
+
+    def setUp(self):
+        super().setUp()
+        self.machine.connect()
+        product = "organisations/alis/products/zz"
+        self.platform.methods["EnvironmentsService/ListEnvironments"] = lambda body: {"environments": [
+            {"name": product + "/environments/dev-1", "displayName": "Development", "type": "DEV"},
+            {"name": product + "/environments/prod-1", "displayName": "Production", "type": "PROD"},
+        ]}
+        descriptors = json.loads((Path(__file__).resolve().parent / "books_descriptors.json").read_text())
+        self.platform.methods["NeuronsService/ViewNeuronDescriptors"] = lambda body: descriptors
+        self.answer = {
+            "method": "alis.zz.books.v1.BooksService/GetBook", "environment": self.DEV, "service": "books-v1",
+            "uri": "https://books-v1-abc.a.run.app", "serviceAccount": "alis-build@zz-dev.iam.gserviceaccount.com",
+            "responseJson": '{"name":"books/1","page_count":"9007199254740993"}',
+        }
+        self.platform.methods["NeuronsService/CallNeuronMethod"] = lambda body: self.answer
+
+    def test_a_package_alone_lists_its_methods(self):
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1")
+        self.assertEqual(code, 0, err)
+        self.assertIn("BooksService", out)
+        self.assertIn("GetBook(GetBookRequest) returns (Book)", out)
+        self.assertIn("WatchBooks(ListBooksRequest) returns (Book)  [answers with a stream: not called here]", out)
+        self.assertEqual(self.platform.called("NeuronsService/ViewNeuronDescriptors"), [{"neuron": self.BOOKS}])
+        self.assertEqual(self.platform.called("NeuronsService/CallNeuronMethod"), [])
+
+    def test_describe_gives_the_fields_and_a_request_to_start_from(self):
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/UpdateBook", "--describe")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Book book = 1;", out)
+        self.assertIn("Book.State state = 6;  STATE_UNSPECIFIED | DRAFT | PUBLISHED", out)
+        self.assertIn("string isbn = 7;  (one of source)", out)
+        self.assertIn("(Book, as above)", out)
+        template = json.loads(out[out.index("A request to start from:") + len("A request to start from:"):out.index("Call it:")])
+        self.assertEqual(template["book"]["page_count"], "0")
+        self.assertIn("isbn", template["book"])
+        self.assertNotIn("url", template["book"])
+        self.assertEqual(self.platform.called("NeuronsService/CallNeuronMethod"), [])
+
+    def test_unset_fields_the_api_writes_as_null_change_nothing(self):
+        code, want, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/UpdateBook", "--describe")
+        self.assertEqual(code, 0, err)
+        unset = ("oneofIndex", "proto3Optional", "options", "typeName", "jsonName", "defaultValue", "extendee",
+                 "clientStreaming", "serverStreaming", "sourceCodeInfo", "syntax", "edition")
+
+        def as_the_gateway_writes_it(value):
+            if isinstance(value, dict):
+                value = {key: as_the_gateway_writes_it(item) for key, item in value.items()}
+                if "name" in value:
+                    value.update({key: None for key in unset if key not in value})
+            elif isinstance(value, list):
+                value = [as_the_gateway_writes_it(item) for item in value]
+            return value
+        served = as_the_gateway_writes_it(json.loads((Path(__file__).resolve().parent / "books_descriptors.json").read_text()))
+        self.platform.methods["NeuronsService/ViewNeuronDescriptors"] = lambda body: served
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/UpdateBook", "--describe")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, want)
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1")
+        self.assertEqual(code, 0, err)
+        self.assertIn("WatchBooks(ListBooksRequest) returns (Book)  [answers with a stream: not called here]", out)
+
+    def test_a_call_is_made_by_alisx_and_its_answer_shown(self):
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/GetBook", "development", '{"name": "books/1"}')
+        self.assertEqual(code, 0, err)
+        asked = self.platform.called("NeuronsService/CallNeuronMethod")
+        self.assertEqual(asked, [{
+            "neuron": self.BOOKS, "environment": self.DEV, "method": "alis.zz.books.v1.BooksService/GetBook",
+            "requestJson": '{"name": "books/1"}', "timeout": "60s",
+        }])
+        self.assertIn("GetBook answered in Development (dev-1), called as alis-build@zz-dev.iam.gserviceaccount.com:", out)
+        self.assertIn('"page_count": "9007199254740993"', out)
+
+    def test_the_request_can_come_from_a_file_or_standard_input(self):
+        request = self.machine.root / "request.json"
+        request.write_text('{"name": "books/2"}')
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/GetBook", "Development", "--request-file", request)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.platform.called("NeuronsService/CallNeuronMethod")[0]["requestJson"], '{"name": "books/2"}')
+        done = subprocess.run([sys.executable, str(SCRIPTS / "invoke.py"), "alis.zz.books.v1.BooksService.GetBook", "Development", "--request-file", "-"],
+                              input='{"name": "books/3"}', env=self.machine.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.platform.called("NeuronsService/CallNeuronMethod")[1]["requestJson"], '{"name": "books/3"}')
+
+    def test_no_request_is_the_empty_request(self):
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/ListBooks", "Development")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.platform.called("NeuronsService/CallNeuronMethod")[0]["requestJson"], "")
+
+    def test_production_waits_for_the_persons_word(self):
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/GetBook", "Production", "{}")
+        self.assertEqual(code, 1)
+        self.assertIn("production environment", err)
+        self.assertEqual(self.platform.called("NeuronsService/CallNeuronMethod"), [])
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/GetBook", "Production", "{}", "--production")
+        self.assertEqual(code, 0, err)
+        self.assertIs(self.platform.called("NeuronsService/CallNeuronMethod")[0]["allowProduction"], True)
+
+    def test_the_methods_own_error_is_said_as_its_answer(self):
+        self.answer = {"method": "alis.zz.books.v1.BooksService/GetBook", "environment": self.DEV,
+                       "error": {"code": "NOT_FOUND", "message": "books/9 was not found"}}
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/GetBook", "Development", '{"name": "books/9"}')
+        self.assertEqual(code, 1)
+        self.assertIn("GetBook answered NOT_FOUND in Development (dev-1): books/9 was not found", err)
+
+    def test_a_refusal_by_alisx_is_said(self):
+        def refuse(body):
+            raise Refused("invalid_argument", "the request does not fit alis.zz.books.v1.GetBookRequest: unknown field \"nmae\"")
+        self.platform.methods["NeuronsService/CallNeuronMethod"] = refuse
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/GetBook", "Development", '{"nmae": "books/1"}')
+        self.assertEqual(code, 1)
+        self.assertIn("AlisX refused to call the service's method", err)
+        self.assertIn('unknown field "nmae"', err)
+
+    def test_what_is_not_a_call_is_refused_before_anything_is_asked(self):
+        for args in (["alis.zz.books.v1.BooksService/GetBook", "Development", "not json"],
+                     ["alis.zz.books.v1.BooksService/GetBook", "Development", "[1, 2]"],
+                     ["alis.zz.books.v1.BooksService/GetBook"],
+                     ["alis.zz.books.v1", "Development"],
+                     ["books.v1.BooksService/GetBook", "Development"],
+                     ["alis.zz.books.v1.BooksService/GetBook", "Development", "--timeout", "500"]):
+            code, out, err = self.machine.run("invoke.py", *args)
+            self.assertEqual(code, 2, (args, out, err))
+        self.assertEqual(self.platform.calls, [c for c in self.platform.calls if c[0] == "IdentityService/RetrieveMe"])
+
+    def test_a_method_or_service_it_has_not_names_what_it_has(self):
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.BooksService/GetBok", "--describe")
+        self.assertEqual(code, 1)
+        self.assertIn("Its methods: GetBook, ListBooks, UpdateBook, WatchBooks", err)
+        code, out, err = self.machine.run("invoke.py", "alis.zz.books.v1.ShelvesService/GetShelf", "--describe")
+        self.assertIn("Its services: BooksService", err)
+
+
 class CreatingABlock(ScriptTest):
     def setUp(self):
         super().setUp()
@@ -569,7 +706,7 @@ class Git(ScriptTest):
         commit = self.machine.git(self.build, "rev-parse", "HEAD").strip()
         self.assertIn("Commit: " + commit, out)
         self.assertIn("1 changed file(s) are not committed", out)
-        self.assertIn("`build`", out)
+        self.assertIn("`build_service`", out)
         self.assertEqual(self.machine.git(self.machine.remotes / "alis" / "os.git", "rev-parse", "main").strip(), commit)
 
         # Cloning again pulls and does not fail.
@@ -637,7 +774,7 @@ class Git(ScriptTest):
             self.assertIn(said, err, status)
             self.assertIn("git ran as builder@example.com, the sign-in kept on this machine", err, status)
             self.assertIn("run connect.py, have the right person allow the link it prints", err, status)
-            self.assertIn("`share` gives it", err, status)
+            self.assertIn("`share_build_environment` and `share_product`", err, status)
             self.assertFalse((self.machine.workspace / "dev7" / "define" / ".git").exists())
 
     def test_a_failure_that_is_no_refusal_is_left_in_gits_words(self):

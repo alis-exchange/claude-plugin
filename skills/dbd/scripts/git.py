@@ -249,9 +249,9 @@ def push() -> int:
         alisx.say("%d changed file(s) are not committed, so they were not pushed." % len(left))
     kind = kind_of(repo)
     if kind == "definitions":
-        alisx.say("Next: the connector's `define` works from this commit (name the branch in options if it is not the main one).")
+        alisx.say("Next: the connector's `define_service` works from this commit (give it `branch` if it is not the main one).")
     elif kind == "product":
-        alisx.say("Next: the connector's `build` works from this commit (name the branch in options if it is not the main one).")
+        alisx.say("Next: the connector's `build_service` works from this commit (give it `branch` if it is not the main one).")
     return 0
 
 

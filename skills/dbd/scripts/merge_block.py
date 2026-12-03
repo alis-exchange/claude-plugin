@@ -441,7 +441,7 @@ def main() -> int:
         alisx.say("Nothing was left to merge: the code block's files are on the main branches already.")
     else:
         alisx.say("Done: the code block's files are on the main branch of %d repo(s)." % merged)
-    alisx.say("Next: take its packages in if it brought protos (the connector's `define`, then install_packages.py), then `build`.")
+    alisx.say("Next: take its packages in if it brought protos (the connector's `define_service`, then install_packages.py), then `build_service` and `deploy_service`.")
     return 0
 
 

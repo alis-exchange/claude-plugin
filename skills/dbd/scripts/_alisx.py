@@ -221,7 +221,7 @@ def _unreachable(url: str, reason) -> Stop:
     )
 
 
-def post_json(url: str, body: dict, headers: dict | None = None):
+def post_json(url: str, body: dict, headers: dict | None = None, timeout: int = TIMEOUT):
     """POST JSON, answer (HTTP status, parsed body). A refusal is an answer too."""
     request = urllib.request.Request(
         url,
@@ -230,7 +230,7 @@ def post_json(url: str, body: dict, headers: dict | None = None):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             raw, status = response.read(), response.status
     except urllib.error.HTTPError as refused:
         raw, status = refused.read(), refused.code
@@ -398,6 +398,8 @@ DOING = {
     ("EnvironmentsService", "ListEnvironments"): "list the deployment environments",
     ("BlocksService", "CreateBlock"): "create the code block",
     ("BlocksService", "ListBlockInstances"): "list where the code block is installed",
+    ("NeuronsService", "ViewNeuronDescriptors"): "say what the service offers",
+    ("NeuronsService", "CallNeuronMethod"): "call the service's method",
 }
 
 
@@ -408,14 +410,15 @@ def refused(service: str, method: str, said: str) -> str:
     return "AlisX refused %s.%s: %s" % (service, method, said)
 
 
-def api(service: str, method: str, body: dict | None = None) -> dict:
-    """Call one method of the AlisX API as the person, in JSON."""
+def api(service: str, method: str, body: dict | None = None, timeout: int = TIMEOUT) -> dict:
+    """Call one method of the AlisX API as the person, in JSON. timeout is how
+    long its answer is waited for, in seconds."""
     sign_in = load_sign_in()
     url = "%s/%s.%s/%s" % (sign_in.get("api") or api_address(sign_in["identity"]), API_PACKAGE, service, method)
     answer: dict = {}
     for attempt in (1, 2):
         token = access_token(fresh=attempt == 2)
-        status, answer = post_json(url, body or {}, {"authorization": "Bearer " + token, "connect-protocol-version": "1"})
+        status, answer = post_json(url, body or {}, {"authorization": "Bearer " + token, "connect-protocol-version": "1"}, timeout)
         if status == 200:
             return answer
         # A token that ran out between the check and the call: once more, fresh.
@@ -598,8 +601,8 @@ def git_refusal(output: str) -> str:
         "here now, run connect.py, have the right person allow the link it prints, run it again, "
         "then run this again. If that is the right person, they need "
         "the builder or admin role on the build environment (for its definitions) and on the "
-        "product (for its code): the connector's `read` with part `access` shows who has one, "
-        "and `share` gives it." % (what, who)
+        "product (for its code), which a build environment's or product's admin gives "
+        "(the connector's `share_build_environment` and `share_product`)." % (what, who)
     )
 
 

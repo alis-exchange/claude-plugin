@@ -16,8 +16,8 @@ Left out always: .git, node_modules, editor and agent folders, .alis, .env*
 files and key.json. A file over 512 KiB is skipped and named; more than 3 MiB
 in all is refused.
 
-The account comes from the connector (search, kind "code block account").
-Publishing a version of the block afterwards is the connector's `publish`.
+The account (accounts/<id>) and publishing a version of the block afterwards
+are the AlisX console's: the connector has no code-block tools.
 """
 from __future__ import annotations
 
@@ -191,8 +191,8 @@ def main() -> int:
     alisx.say("Created the code block %s." % (answer.get("block") or "blocks/" + args.block))
     if answer.get("instance"):
         alisx.say("Its source instance, to publish versions from: %s" % answer["instance"])
-    alisx.say("Next: commit and push the service (git.py push), then publish the code block's first")
-    alisx.say("version with the connector: `publish`, thing blocks/%s, options.package %s." % (args.block, service.package))
+    alisx.say("Next: commit and push the service (git.py push), then the person publishes the code block's first")
+    alisx.say("version, blocks/%s from %s, in the AlisX console: the connector has no code-block tools." % (args.block, service.package))
     alisx.say("A version is made from pushed commits.")
     return 0
 
